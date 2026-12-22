@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.9]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.10]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -63,7 +63,7 @@ bool   i_feedDebug      = input.bool(false, "Inspect SMT pair in Data Window", g
 bool   i_showSmt        = input.bool(true, "Display SMT", group=GRP_SMT)
 bool   i_showSmtText    = input.bool(true, "With SMT Pair Text", group=GRP_SMT)
 bool   i_showSwingSmt   = input.bool(true, "Swing SMT (Imbalance Leg C2-C4 & LTF Swings)", group=GRP_SMT)
-bool   i_showMitSmt     = input.bool(true, "Mitigation SMT (FVG-Tap HTF Candles Only)", group=GRP_SMT)
+bool   i_showMitSmt     = input.bool(true, "Mitigation SMT (HTF Approach then Tap)", group=GRP_SMT)
 string i_smtMaxTf       = input.string("15", "Show SMT Only on LTF <= __ Min", options=["5", "15", "30", "60", "240", "All"], group=GRP_SMT)
 bool   i_autoSmtPair    = input.bool(true, "Automatic SMT Pair Detection?", group=GRP_SMT)
 string i_smtManualSym   = input.symbol("CME_MINI:ES1!", "Manual SMT Pair", group=GRP_SMT)
@@ -123,6 +123,9 @@ type HtfCandle
     float smtAtLow
     float smtH          // True highest SMT pair high across this HTF candle
     float smtL          // True lowest SMT pair low across this HTF candle
+    // Preserve the approach buffer observed on each constituent chart bar.
+    float approachHigh
+    float approachLow
 
 type LiqPoint
     int   dir
@@ -909,13 +912,15 @@ var bool prevHtfHighSwept = false
 var bool prevHtfLowSwept  = false
 float justClosedHtfClose  = float(na)
 
+float bufferedHigh = high + nz(atrBuf, 0.0)
+float bufferedLow = low - nz(atrBuf, 0.0)
 if isNewHtfBar or array.size(htfCandles) == 0
     htfCandleId      += 1
     prevHtfHighSwept := false
     prevHtfLowSwept  := false
     if array.size(htfCandles) > 0
         justClosedHtfClose := array.last(htfCandles).c
-    array.push(htfCandles, HtfCandle.new(htfCandleId, open, high, low, close, bar_index, bar_index, bar_index, bar_index, smtValForHigh, smtValForLow, smtH, smtL))
+    array.push(htfCandles, HtfCandle.new(htfCandleId, open, high, low, close, bar_index, bar_index, bar_index, bar_index, smtValForHigh, smtValForLow, smtH, smtL, bufferedHigh, bufferedLow))
     if array.size(htfCandles) > 50
         array.shift(htfCandles)
     int nHtf = array.size(htfCandles)
@@ -944,6 +949,8 @@ if isNewHtfBar or array.size(htfCandles) == 0
             createFvg(bearFvgs, -1, c1.l, c3.h, c2.startBar, c1.startBar, c3.endBar, c3.id, initLow, c1.h, c1.highBar, c1SmtHtf, c1.smtAtHigh, c2.h, c2.highBar, c2SmtHtf, c2.smtAtHigh, c3.h, c3.highBar, c3SmtHtf, c3.smtAtHigh)
 else
     HtfCandle curr = array.last(htfCandles)
+    curr.approachHigh := math.max(curr.approachHigh, bufferedHigh)
+    curr.approachLow := math.min(curr.approachLow, bufferedLow)
     if high > curr.h
         curr.h         := high
         curr.highBar   := bar_index
@@ -1254,9 +1261,9 @@ updateFvgList(array<FvgZone> list) =>
                                 sIdx -= 1
 
                     // ------------------------------------------------------------------
-                    // 2) HTF MITIGATION SMT (STRICTLY BETWEEN FVG-TAPPING HTF CANDLES ONLY)
+                    // 2) HTF MITIGATION SMT (APPROACH THEN TAP)
                     //    Only post-imbalance-leg candles (id > fvgC3HtfId, e.g., C5->C6/C7/C8)
-                    //    that have BOTH tapped into the FVG, and only when no Swing SMT exists.
+                    //    Earlier candle may approach or tap. Later candle must tap. Swing SMT takes priority.
                     // ------------------------------------------------------------------
                     bool  trigMitSmt = false
                     int   candMitBar = int(na)
@@ -1270,8 +1277,8 @@ updateFvgList(array<FvgZone> list) =>
                             HtfCandle prevC = array.get(htfCandles, mIdx)
                             if prevC.id <= z.fvgC3HtfId
                                 break
-                            bool prevTappedFvg = z.dir == 1 ? prevC.l <= z.top : prevC.h >= z.bot
-                            if prevTappedFvg
+                            bool prevApproached = z.dir == 1 ? prevC.approachLow <= z.top : prevC.approachHigh >= z.bot
+                            if prevApproached
                                 int   pBar = z.dir == -1 ? prevC.highBar : prevC.lowBar
                                 float pP   = z.dir == -1 ? prevC.h       : prevC.l
                                 float pS   = z.dir == -1 ? (smtIsInverse ? prevC.smtL : prevC.smtH) : (smtIsInverse ? prevC.smtH : prevC.smtL)
