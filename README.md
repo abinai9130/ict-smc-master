@@ -1,5 +1,6 @@
 # ICT/SMC Master
 
+Current baseline is **v0.8.27b**. See the [v0.9.0 acceptance checklist](ACCEPTANCE.md). The separate v0.8.28 variant is preserved by tag.
 TradingView overlay written in Pine Script v6. Tracks sessions, higher-timeframe candles, fair value gaps, SMT divergence and sweep confirmations.
 
 ## Using the indicator
