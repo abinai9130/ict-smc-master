@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.17]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.18]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -85,6 +85,8 @@ color  i_brkBorderCol   = input.color(color.new(#f06292, 65), "BRK Border Color"
 string GRP_HTF = "HTF Candles (Right Margin)"
 bool   i_showHtfCandle  = input.bool(true, "Show HTF Candles", group=GRP_HTF)
 bool   i_showBiasPair   = input.bool(true, "Show two bias candles beside HTF", group=GRP_HTF)
+int    i_biasOffsetBars = input.int(32, "BIAS right-margin offset (bars)", minval=1, maxval=450, group=GRP_HTF, tooltip="Distance from the current bar to the first BIAS candle. The minimum gap takes precedence.")
+int    i_biasGapBars    = input.int(8, "Minimum HTF to BIAS gap (bars)", minval=1, maxval=80, group=GRP_HTF)
 int    i_maxHtfCandles  = input.int(4, "Max Candles", minval=2, maxval=10, group=GRP_HTF)
 int    i_htfOffsetBars  = input.int(12, "Right-Margin Offset", minval=4, maxval=50, group=GRP_HTF)
 int    i_htfCandleWidth = input.int(2, "Candle Width (Bars)", minval=2, maxval=10, step=2, group=GRP_HTF)
@@ -1444,7 +1446,9 @@ updateFvgList(array<FvgZone> list) =>
                         if trigPc
                             clearPcCisdState(z)
                             if not sameSwingOverlap
-                                z.pcOpenBar := cisdOrigin(z.dir, useOuter ? outerBar : selPcEnd)
+                                // PC delivery belongs to the actual PCH/PCL sweep, even when X uses the outer pivot.
+                                int pcOrigin = cisdOrigin(z.dir, selPcEnd)
+                                z.pcOpenBar := not na(pcOrigin) and pcOrigin > selPcBar ? pcOrigin : int(na)
                                 z.pcCisdArmed := not na(z.pcOpenBar) and bar_index - z.pcOpenBar <= 4000
                                 z.pcSweepCandleOpen := z.pcCisdArmed ? open[bar_index - z.pcOpenBar] : float(na)
                                 z.pcSweepCandleBar  := selPcEnd
@@ -1652,7 +1656,8 @@ if barstate.islast
                     array.push(htfDrawBoxes, box.new(flx, mc1.l, frx, mc3.h, border_color=color.new(i_htfMarFvgCol, 100), bgcolor=i_htfMarFvgCol))
 
         if biasEnabled and not na(biasPrevO)
-            int bx = baseX + (count + 1) * pitch
+            int htfRight = baseX + (count - 1) * pitch + cW
+            int bx = math.max(bar_index + i_biasOffsetBars, htfRight + i_biasGapBars)
             drawMarginBar(bx, cW, biasPrevO, biasPrevH, biasPrevL, biasPrevC)
             drawMarginBar(bx + pitch, cW, biasO, biasH, biasL, close)
             label.delete(biasTag)
