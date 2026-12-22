@@ -6,6 +6,12 @@ TradingView overlay written in Pine Script v6. Tracks sessions, higher-timeframe
 
 Copy [ICT_SMC_Master.pine](ICT_SMC_Master.pine) into TradingView’s Pine Editor, save it and select **Add to chart**.
 
+## v0.8.11 — Daily chart and ERL
+
+Select **Paired LTF** under SMT visibility to include all six supported chart intervals, including daily charts paired with monthly candles. A saved 15-minute cap still hides daily signals.
+
+Each mitigated FVG has its own ERL. Track the extreme from the displacement candle through the tap, preserving the first wick on ties. In daily BTCUSD replay check that the November low survives a higher December low and that the January tap locks the target. Compare ETHUSD highs before expecting DIV. Verify removal on a confirmed sweep or zone invalidation.
+
 ## v0.8.10 — SMT rules
 
 One Swing SMT line per gap, with C3 preferred over C2 and then C4. Mitigation SMT is a fallback. Starting at C5, the earlier HTF candle may approach or touch the gap. The later HTF candle must touch it. Both require a valid divergence between the instruments for a signal.
