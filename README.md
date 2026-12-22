@@ -47,3 +47,9 @@ Replay a session gap on USDCHF/DXY with Diagnostics enabled. During a time misma
 The X pivot length now counts closed independent candles. Until that many are available, no pivot is seeded. Equal boundaries remain inside the mother range. A delayed SMT reads the sweep at its own peak within the current HTF candle. A directional cluster breakout can retain the mother's X and delivery open. The breakout sets the breaker scan endpoint even when divergence appears later.
 
 Replay USDCHF 1H to check that an internal sweep cannot replace the protected low. For USDJPY 1H, verify nested candles produce no X, CISD or breaker confirmation and that a qualifying breakout retains the mother sweep. Repeat with highs for a bearish setup.
+
+## v0.8.23 protected wick cleanup
+
+Taking ERL preserves recent confirmations subject to the history limit. A later wick below the bullish protected low or above the bearish protected high removes that setup's SMT, sweep labels and lines, CISDs and breaker. Equality preserves the setup. A break on the ERL candle also prevents archiving the broken setup.
+
+Replay BTCUSD 5m with 1H pairing. After ERL is taken, advance to the first wick under the marked setup low. Verify both the sweep and confirmation drawings disappear while unrelated session levels remain.

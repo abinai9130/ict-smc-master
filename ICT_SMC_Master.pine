@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.22]", shorttitle="ICT 0.8.22", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.23]", shorttitle="ICT 0.8.23", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -139,6 +139,8 @@ type LiqPoint
     bool  taken
 
 type ConfirmedFvgBundle
+    int dir
+    float protectedPrice
     line divLine
     label divLabel
     line  pcSweepLine
@@ -642,7 +644,7 @@ hasSetupDrawings(FvgZone z) =>
 archiveFvgConfirmations(FvgZone z) =>
     line divLine = z.swingSmtValid ? z.swingSmtLine : z.mitSmtLine
     label divLabel = z.swingSmtValid ? z.swingSmtLbl : z.mitSmtLbl
-    array.push(archConfBundles, ConfirmedFvgBundle.new(divLine, divLabel, z.pcSweepLine, z.pcSweepLbl, z.liqSweepLine, z.liqSweepLbl, z.cisdLine, z.cisdLbl, z.pcCisdLine, z.pcCisdLbl, z.brkBox))
+    array.push(archConfBundles, ConfirmedFvgBundle.new(z.dir, z.confExtreme, divLine, divLabel, z.pcSweepLine, z.pcSweepLbl, z.liqSweepLine, z.liqSweepLbl, z.cisdLine, z.cisdLbl, z.pcCisdLine, z.pcCisdLbl, z.brkBox))
     while array.size(archConfBundles) > i_maxConfHist
         deleteBundle(array.shift(archConfBundles))
 
@@ -883,7 +885,7 @@ cleanupFvgDrawings(FvgZone z, bool keepConfirmations) =>
         line.delete(z.midLine)
     if not na(z.txtLbl)
         label.delete(z.txtLbl)
-    if keepConfirmations and hasSetupDrawings(z) and setupHasDiv(z)
+    if keepConfirmations and not na(z.confExtreme) and hasSetupDrawings(z) and setupHasDiv(z)
         archiveFvgConfirmations(z)
         true
     else
@@ -1142,6 +1144,19 @@ dbgRecord(FvgZone zone, string reason) =>
         array.set(dbgEvents, 0, (zone.dir == 1 ? "Bull " : "Bear ") + str.tostring(zone.startBar) + " · " + reason + " @" + str.tostring(bar_index))
     true
 
+// Archived drawings still belong to a protected setup. Prune before capacity eviction.
+protectedBroken(int dir, float level) =>
+    not na(level) and (dir == 1 ? low < level : high > level)
+
+int archiveIdx = array.size(archConfBundles) - 1
+while archiveIdx >= 0
+    ConfirmedFvgBundle saved = array.get(archConfBundles, archiveIdx)
+    if protectedBroken(saved.dir, saved.protectedPrice)
+        deleteBundle(array.remove(archConfBundles, archiveIdx))
+        if dbgEnabled
+            array.set(dbgEvents, 0, (saved.dir == 1 ? "Bull" : "Bear") + " archive wick break @" + str.tostring(bar_index))
+    archiveIdx -= 1
+
 updateFvgList(array<FvgZone> list) =>
     int nHtf = array.size(htfCandles)
     int completedCutBar = int(na)
@@ -1159,6 +1174,14 @@ updateFvgList(array<FvgZone> list) =>
             z.rangeBar := bar_index
 
         bool fvgApproach = z.state == STATE_MITIGATED or (z.dir == 1 ? low <= z.top + atrBuf : high >= z.bot - atrBuf)
+
+        // A wick break takes precedence over archiving, including on an ERL hit.
+        if protectedBroken(z.dir, z.confExtreme)
+            clearFvgConfirmations(z)
+            z.prevConfSwept := true
+            z.confExtreme := float(na)
+            z.confHtfId := int(na)
+            dbgRecord(z, "Protected wick broken")
 
         if barstate.isconfirmed
             bool erlHit = z.state == STATE_MITIGATED and not na(z.erlTarget) and (z.dir == 1 ? high > z.erlTarget : low < z.erlTarget)
@@ -1231,13 +1254,6 @@ updateFvgList(array<FvgZone> list) =>
                         // Also include 1 bar after tapPeakBar in case correlated pair peaks 1 LTF bar later
                         if not na(z.tapPeakBar) and bar_index <= z.tapPeakBar + 1 and not na(currBarS)
                             z.tapPeakSmtBar := mergeSmtExtreme(z.dir, z.tapPeakSmtBar, currBarS, smtIsInverse)
-
-                    // A wick beyond the protected low/high ends this leg, even within one HTF candle.
-                    if not na(z.confExtreme) and primTookRef(z.dir, currBarP, z.confExtreme)
-                        clearFvgConfirmations(z)
-                        z.prevConfSwept := true
-                        z.confExtreme := float(na)
-                        z.confHtfId := int(na)
 
                     // ------------------------------------------------------------------
                     // 1) SWING SMT (Imbalance Leg C2..C4 & LTF Swings -> FVG Tap Peak)
@@ -1676,7 +1692,7 @@ if barstate.islast
             biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.22  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.23  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1718,7 +1734,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = biasEnabled ? (biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)) : "Off"
-    dbgRow(dbgPanel, 0, "ICT 0.8.22", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.23", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", timeframe.period + " → " + pairedHtf + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))
