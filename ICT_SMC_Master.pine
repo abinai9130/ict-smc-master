@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.14]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.15]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -135,6 +135,8 @@ type LiqPoint
     bool  taken
 
 type ConfirmedFvgBundle
+    line divLine
+    label divLabel
     line  pcSweepLine
     label pcSweepLbl
     line  liqSweepLine
@@ -236,6 +238,8 @@ type FvgZone
     int   rangeBar
     line  erlLine
     label erlLabel
+    int liqOpenBar
+    int pcOpenBar
 
 int tfSec = timeframe.in_seconds()
 
@@ -510,21 +514,24 @@ type WickLevel
     string caption
     line segment
     label tag
+    bool swept = false
 
 var array<WickLevel> liveLevels = array.new<WickLevel>()
-var array<WickLevel> sweptLevels = array.new<WickLevel>()
-
-trimLevels(array<WickLevel> pool, int limit) =>
-    if array.size(pool) > limit
-        WickLevel oldest = array.shift(pool)
-        line.delete(oldest.segment)
-        label.delete(oldest.tag)
+// One high and one low per period type, including already swept levels.
+removePreviousPair(string prefix) =>
+    int idx = array.size(liveLevels) - 1
+    while idx >= 0
+        WickLevel prior = array.get(liveLevels, idx)
+        if str.startswith(prior.caption, prefix)
+            line.delete(prior.segment)
+            label.delete(prior.tag)
+            array.remove(liveLevels, idx)
+        idx -= 1
 
 addWickLevel(float price, int originTime, bool upper, string caption, color shade) =>
     line segment = line.new(originTime, price, time, price, xloc=xloc.bar_time, color=shade, style=line.style_dashed)
     label tag = label.new(time, price, caption, xloc=xloc.bar_time, style=label.style_label_left, color=color.new(shade, 100), textcolor=shade, size=size.tiny)
     array.push(liveLevels, WickLevel.new(price, upper, caption, segment, tag))
-    trimLevels(liveLevels, 60)
 
 // Each written call owns independent persistent extrema. Publish before consuming the next bar.
 trackWicks(bool enabled, bool finish, bool collect, string prefix, color shade) =>
@@ -534,6 +541,7 @@ trackWicks(bool enabled, bool finish, bool collect, string prefix, color shade) 
     var int loTime = na
     if enabled
         if finish and not na(hi)
+            removePreviousPair(prefix)
             addWickLevel(hi, hiTime, true, prefix + "H", shade)
             addWickLevel(lo, loTime, false, prefix + "L", shade)
             hi := na
@@ -556,14 +564,12 @@ int wickIndex = array.size(liveLevels) - 1
 while wickIndex >= 0
     WickLevel level = array.get(liveLevels, wickIndex)
     bool crossed = level.upper ? high > level.price : low < level.price
-    if crossed or barstate.islast
+    if not level.swept and (crossed or barstate.islast)
         line.set_x2(level.segment, time)
         label.set_x(level.tag, time)
-    if crossed
+    if crossed and not level.swept
+        level.swept := true
         label.set_text(level.tag, level.caption + " (swept)")
-        array.remove(liveLevels, wickIndex)
-        array.push(sweptLevels, level)
-        trimLevels(sweptLevels, 24)
     wickIndex -= 1
 
 // Exact current forming HTF candle Open (captured live on isNewHtfBar, never lagged by 1 HTF bar)
@@ -605,6 +611,8 @@ var label lbHtf = label.new(int(na), float(na), "", style=label.style_none, size
 var array<ConfirmedFvgBundle> archConfBundles = array.new<ConfirmedFvgBundle>()
 
 deleteBundle(ConfirmedFvgBundle b) =>
+    line.delete(b.divLine)
+    label.delete(b.divLabel)
     if not na(b.pcSweepLine)
         line.delete(b.pcSweepLine)
     if not na(b.pcSweepLbl)
@@ -624,12 +632,15 @@ deleteBundle(ConfirmedFvgBundle b) =>
     if not na(b.brkBox)
         box.delete(b.brkBox)
 
+hasSetupDrawings(FvgZone z) =>
+    not na(z.pcSweepLine) or not na(z.liqSweepLine) or not na(z.cisdLine) or not na(z.pcCisdLine) or not na(z.brkBox)
+
 archiveFvgConfirmations(FvgZone z) =>
-    bool hasAnyConf = not na(z.pcSweepLine) or not na(z.liqSweepLine) or not na(z.cisdLine) or not na(z.pcCisdLine) or not na(z.brkBox)
-    if hasAnyConf
-        array.push(archConfBundles, ConfirmedFvgBundle.new(z.pcSweepLine, z.pcSweepLbl, z.liqSweepLine, z.liqSweepLbl, z.cisdLine, z.cisdLbl, z.pcCisdLine, z.pcCisdLbl, z.brkBox))
-        while array.size(archConfBundles) > i_maxConfHist
-            deleteBundle(array.shift(archConfBundles))
+    line divLine = z.swingSmtValid ? z.swingSmtLine : z.mitSmtLine
+    label divLabel = z.swingSmtValid ? z.swingSmtLbl : z.mitSmtLbl
+    array.push(archConfBundles, ConfirmedFvgBundle.new(divLine, divLabel, z.pcSweepLine, z.pcSweepLbl, z.liqSweepLine, z.liqSweepLbl, z.cisdLine, z.cisdLbl, z.pcCisdLine, z.pcCisdLbl, z.brkBox))
+    while array.size(archConfBundles) > i_maxConfHist
+        deleteBundle(array.shift(archConfBundles))
 
 replaceSweepMarker(line oldLn, label oldLb, int x1, int x2, float price, color lineCol, color txtCol, string txt) =>
     line  newLn = oldLn
@@ -698,28 +709,24 @@ float sslSweptPrice = float(na)
 var int   lastBslSweptBar    = int(na)
 var float lastBslSweptPrice  = float(na)
 var int   lastBslSweptByBar  = int(na)
-var float lastBslSweptByOpen = float(na)
 var float lastBslSweptByExt  = float(na)
 var int   lastBslSweptHtfId  = int(na)
 
 var int   lastSslSweptBar    = int(na)
 var float lastSslSweptPrice  = float(na)
 var int   lastSslSweptByBar  = int(na)
-var float lastSslSweptByOpen = float(na)
 var float lastSslSweptByExt  = float(na)
 var int   lastSslSweptHtfId  = int(na)
 
 var int   lastPchSweptBar    = int(na)
 var float lastPchSweptPrice  = float(na)
 var int   lastPchSweptByBar  = int(na)
-var float lastPchSweptByOpen = float(na)
 var float lastPchSweptByExt  = float(na)
 var int   lastPchSweptHtfId  = int(na)
 
 var int   lastPclSweptBar    = int(na)
 var float lastPclSweptPrice  = float(na)
 var int   lastPclSweptByBar  = int(na)
-var float lastPclSweptByOpen = float(na)
 var float lastPclSweptByExt  = float(na)
 var int   lastPclSweptHtfId  = int(na)
 
@@ -747,6 +754,7 @@ clearCisdState(FvgZone z) =>
     z.cisdArmed          := false
     z.cisdConfirmed      := false
     z.liqSweepCandleOpen := float(na)
+    z.liqOpenBar := int(na)
     z.liqSweepCandleBar  := int(na)
     z.liqSweepCandleExt  := float(na)
 
@@ -760,6 +768,7 @@ clearPcCisdState(FvgZone z) =>
     z.pcCisdArmed       := false
     z.pcCisdConfirmed   := false
     z.pcSweepCandleOpen := float(na)
+    z.pcOpenBar := int(na)
     z.pcSweepCandleBar  := int(na)
     z.pcSweepCandleExt  := float(na)
 
@@ -839,6 +848,11 @@ clearFvgConfirmations(FvgZone z) =>
     clearMitSmtVisuals(z)
     clearDependentConfirmations(z)
 
+setupHasDiv(FvgZone z) =>
+    bool swing = i_showSwingSmt and z.swingSmtValid and not na(z.swingSmtLine) and line.get_x2(z.swingSmtLine) == z.tapPeakBar
+    bool mit = i_showMitSmt and z.mitSmtValid and not na(z.mitSmtLine) and line.get_x2(z.mitSmtLine) == z.tapPeakBar
+    i_showSmt and showSmtOnTf and not na(z.tappedBar) and not z.prevConfSwept and (swing or mit)
+
 cleanupFvgDrawings(FvgZone z, bool keepConfirmations) =>
     if not na(z.erlLine)
         line.delete(z.erlLine)
@@ -849,35 +863,10 @@ cleanupFvgDrawings(FvgZone z, bool keepConfirmations) =>
         line.delete(z.midLine)
     if not na(z.txtLbl)
         label.delete(z.txtLbl)
-    if not na(z.swingSmtLine)
-        line.delete(z.swingSmtLine)
-    if not na(z.swingSmtLbl)
-        label.delete(z.swingSmtLbl)
-    if not na(z.mitSmtLine)
-        line.delete(z.mitSmtLine)
-    if not na(z.mitSmtLbl)
-        label.delete(z.mitSmtLbl)
-    if keepConfirmations
+    if keepConfirmations and hasSetupDrawings(z) and setupHasDiv(z)
         archiveFvgConfirmations(z)
     else
-        if not na(z.pcSweepLine)
-            line.delete(z.pcSweepLine)
-        if not na(z.pcSweepLbl)
-            label.delete(z.pcSweepLbl)
-        if not na(z.liqSweepLine)
-            line.delete(z.liqSweepLine)
-        if not na(z.liqSweepLbl)
-            label.delete(z.liqSweepLbl)
-        if not na(z.cisdLine)
-            line.delete(z.cisdLine)
-        if not na(z.cisdLbl)
-            label.delete(z.cisdLbl)
-        if not na(z.pcCisdLine)
-            line.delete(z.pcCisdLine)
-        if not na(z.pcCisdLbl)
-            label.delete(z.pcCisdLbl)
-        if not na(z.brkBox)
-            box.delete(z.brkBox)
+        clearFvgConfirmations(z)
 
 createFvg(array<FvgZone> list, int dir, float top, float bot, int startBar, int imbStartBar, int imbEndBar, int c3HtfId, float initExtreme, int initBar, float c1P, int c1B, float c1SmtHtf, float c1SmtBar, float c2P, int c2B, float c2SmtHtf, float c2SmtBar, float c3P, int c3B, float c3SmtHtf, float c3SmtBar) =>
     int   safeStart = math.max(startBar, math.max(0, bar_index - 4000))
@@ -894,7 +883,7 @@ createFvg(array<FvgZone> list, int dir, float top, float bot, int startBar, int 
             lb := label.new(int(math.round((safeStart + bar_index) / 2.0)), mid, "FVG", style=label.style_none, textcolor=color.new(#131722, 40), size=size.tiny)
     array.push(list, FvgZone.new(dir, top, bot, mid, safeStart, imbStartBar, imbEndBar, c3HtfId, STATE_ACTIVE, false, int(na), initExtreme, float(na), c1P, c1B, c1SmtHtf, c1SmtBar, c2P, c2B, c2SmtHtf, c2SmtBar, c3P, c3B, c3SmtHtf, c3SmtBar, float(na), float(na), int(na), float(na), float(na), false, 99, int(na), float(na), float(na), false, false, array.new_int(0), false, int(na), float(na), float(na), false, false, array.new_int(0), int(na), float(na), false, false, false, float(na), int(na), float(na), false, false, float(na), int(na), float(na), false, false, float(na), float(na), int(na), b, m, lb, line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), box(na), initBar, line(na), label(na)))
     if array.size(list) > i_maxFvgPerDir
-        cleanupFvgDrawings(array.shift(list), true)
+        cleanupFvgDrawings(array.shift(list), false)
 
 primTookRef(int dir, float pVal, float pRef) =>
     not na(pVal) and not na(pRef) and (dir == -1 ? pVal > pRef : pVal < pRef)
@@ -1053,14 +1042,12 @@ if barstate.isconfirmed
         lastBslSweptBar    := bslSweptBar
         lastBslSweptPrice  := bslSweptPrice
         lastBslSweptByBar  := bar_index
-        lastBslSweptByOpen := open
         lastBslSweptByExt  := high
         lastBslSweptHtfId  := htfCandleId
     if sslSweptNow and (na(lastSslSweptBar) or sslSweptBar > lastSslSweptBar)
         lastSslSweptBar    := sslSweptBar
         lastSslSweptPrice  := sslSweptPrice
         lastSslSweptByBar  := bar_index
-        lastSslSweptByOpen := open
         lastSslSweptByExt  := low
         lastSslSweptHtfId  := htfCandleId
 
@@ -1081,7 +1068,6 @@ if barstate.isconfirmed and array.size(htfCandles) >= 2
         lastPchSweptBar    := prevHtf.highBar
         lastPchSweptPrice  := prevHtf.h
         lastPchSweptByBar  := bar_index
-        lastPchSweptByOpen := open
         lastPchSweptByExt  := high
         lastPchSweptHtfId  := htfCandleId
     if not prevHtfLowSwept and low < prevHtf.l
@@ -1092,7 +1078,6 @@ if barstate.isconfirmed and array.size(htfCandles) >= 2
         lastPclSweptBar    := prevHtf.lowBar
         lastPclSweptPrice  := prevHtf.l
         lastPclSweptByBar  := bar_index
-        lastPclSweptByOpen := open
         lastPclSweptByExt  := low
         lastPclSweptHtfId  := htfCandleId
 
@@ -1114,6 +1099,16 @@ isInvalidated(FvgZone z) =>
         "Full Traversal"   => z.touchedNear and htfCloseBreak
         => htfCloseBreak
     baseInv or htfMssBreak
+
+// Resolve against the sweep bar even when divergence is confirmed later.
+int lastGreen = ta.valuewhen(close > open, bar_index, 0)
+int lastRed = ta.valuewhen(close < open, bar_index, 0)
+cisdOrigin(int dir, int sweepBar) =>
+    int offset = bar_index - sweepBar
+    int origin = na
+    if offset >= 0 and offset <= 4000
+        origin := dir == -1 ? lastGreen[offset] : lastRed[offset]
+    origin
 
 updateFvgList(array<FvgZone> list) =>
     int nHtf = array.size(htfCandles)
@@ -1363,11 +1358,12 @@ updateFvgList(array<FvgZone> list) =>
 
                     // ------------------------------------------------------------------
                     // 3) CENTRALIZED CONFIRMATION ELIGIBILITY GATE:
-                    //    FVG Approach AND (Valid Swing SMT OR Valid HTF Mitigation SMT)
+                    //    Actual FVG tap and visible SMT at this setup extreme
                     // ------------------------------------------------------------------
-                    bool smtValidForFvg = i_showSmt and ((i_showSwingSmt and z.swingSmtValid) or (i_showMitSmt and z.mitSmtValid))
-                    bool confEligible   = fvgApproach and smtValidForFvg and not z.prevConfSwept
+                    bool confEligible   = setupHasDiv(z)
 
+                    if not confEligible and not na(z.confExtreme)
+                        clearDependentConfirmations(z)
                     if confEligible
                         bool useRecentBsl   = z.dir == -1 and not na(lastBslSweptBar) and lastBslSweptHtfId == htfCandleId and (not bslSweptNow or lastBslSweptBar > bslSweptBar)
                         bool useRecentSsl   = z.dir == 1  and not na(lastSslSweptBar) and lastSslSweptHtfId == htfCandleId and (not sslSweptNow or lastSslSweptBar > sslSweptBar)
@@ -1383,13 +1379,11 @@ updateFvgList(array<FvgZone> list) =>
                         int   selLiqBar   = z.dir == -1 ? (useRecentBsl ? lastBslSweptBar    : bslSweptBar)   : (useRecentSsl ? lastSslSweptBar    : sslSweptBar)
                         float selLiqPrice = z.dir == -1 ? (useRecentBsl ? lastBslSweptPrice  : bslSweptPrice) : (useRecentSsl ? lastSslSweptPrice  : sslSweptPrice)
                         int   selLiqEnd   = z.dir == -1 ? (useRecentBsl ? lastBslSweptByBar  : bar_index)     : (useRecentSsl ? lastSslSweptByBar  : bar_index)
-                        float selLiqOpen  = z.dir == -1 ? (useRecentBsl ? lastBslSweptByOpen : open)          : (useRecentSsl ? lastSslSweptByOpen : open)
                         float selLiqExt   = z.dir == -1 ? (useRecentBsl ? lastBslSweptByExt  : high)          : (useRecentSsl ? lastSslSweptByExt  : low)
 
                         int   selPcBar    = z.dir == -1 ? (useRecentPch ? lastPchSweptBar    : pchSweptBar)   : (useRecentPcl ? lastPclSweptBar    : pclSweptBar)
                         float selPcPrice  = z.dir == -1 ? (useRecentPch ? lastPchSweptPrice  : pchSweptPrice) : (useRecentPcl ? lastPclSweptPrice  : pclSweptPrice)
                         int   selPcEnd    = z.dir == -1 ? (useRecentPch ? lastPchSweptByBar  : bar_index)     : (useRecentPcl ? lastPclSweptByBar  : bar_index)
-                        float selPcOpen   = z.dir == -1 ? (useRecentPch ? lastPchSweptByOpen : open)          : (useRecentPcl ? lastPclSweptByOpen : open)
                         float selPcExt    = z.dir == -1 ? (useRecentPch ? lastPchSweptByExt  : high)          : (useRecentPcl ? lastPclSweptByExt  : low)
 
                         // Only the candle making the setup extreme can supply X or PCH/PCL.
@@ -1404,8 +1398,9 @@ updateFvgList(array<FvgZone> list) =>
 
                         if trigLiq
                             clearCisdState(z)
-                            z.cisdArmed          := true
-                            z.liqSweepCandleOpen := selLiqOpen
+                            z.liqOpenBar := cisdOrigin(z.dir, selLiqEnd)
+                            z.cisdArmed := not na(z.liqOpenBar) and bar_index - z.liqOpenBar <= 4000
+                            z.liqSweepCandleOpen := z.cisdArmed ? open[bar_index - z.liqOpenBar] : float(na)
                             z.liqSweepCandleBar  := selLiqEnd
                             z.liqSweepCandleExt  := selLiqExt
 
@@ -1422,8 +1417,9 @@ updateFvgList(array<FvgZone> list) =>
                         if trigPc
                             clearPcCisdState(z)
                             if not sameSwingOverlap
-                                z.pcCisdArmed       := true
-                                z.pcSweepCandleOpen := selPcOpen
+                                z.pcOpenBar := cisdOrigin(z.dir, selPcEnd)
+                                z.pcCisdArmed := not na(z.pcOpenBar) and bar_index - z.pcOpenBar <= 4000
+                                z.pcSweepCandleOpen := z.pcCisdArmed ? open[bar_index - z.pcOpenBar] : float(na)
                                 z.pcSweepCandleBar  := selPcEnd
                                 z.pcSweepCandleExt  := selPcExt
 
@@ -1451,16 +1447,15 @@ updateFvgList(array<FvgZone> list) =>
                                 int brkRight = bar_index + 1
                                 z.brkBox := box.new(z.brkBar, z.brkTop, brkRight, z.brkBot, border_color=i_brkBorderCol, border_width=1, bgcolor=i_brkColor, text=i_showBrkText ? "BRK" : "", text_color=color.new(#131722, 20), text_size=size.tiny, text_halign=text.align_center, text_valign=text.align_center)
 
-        // CISD & PC CISD strictly gated by FVG Approach AND Valid (Non-Invalidated) SMT
-        bool smtGateLive = i_showSmt and ((i_showSwingSmt and z.swingSmtValid) or (i_showMitSmt and z.mitSmtValid))
-        if not removeNow and fvgApproach and smtGateLive and not z.prevConfSwept
-            if i_showCisd and z.cisdArmed and not z.cisdConfirmed and not na(z.liqSweepCandleOpen) and (bar_index - z.liqSweepCandleBar) <= 4000
+        // CISD and PC CISD require a tapped gap and visible divergence at the same extreme.
+        if not removeNow and setupHasDiv(z)
+            if i_showCisd and z.cisdArmed and not z.cisdConfirmed and not na(z.liqSweepCandleOpen) and (bar_index - z.liqOpenBar) <= 4000
                 bool cisdCrossed = bar_index > z.liqSweepCandleBar and (z.dir == -1 ? (low < z.liqSweepCandleOpen) : (high > z.liqSweepCandleOpen))
                 bool cisdClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.liqSweepCandleOpen) : (close > z.liqSweepCandleOpen))
                 if cisdCrossed or cisdClosed
                     int cX2 = math.max(bar_index + 8, z.liqSweepCandleBar + 8)
                     if na(z.cisdLine)
-                        z.cisdLine := line.new(z.liqSweepCandleBar, z.liqSweepCandleOpen, cX2, z.liqSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
+                        z.cisdLine := line.new(z.liqOpenBar, z.liqSweepCandleOpen, cX2, z.liqSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
                     else
                         line.set_x2(z.cisdLine, cX2)
                     if i_showCisdText
@@ -1472,13 +1467,13 @@ updateFvgList(array<FvgZone> list) =>
                     z.cisdConfirmed := true
                     z.cisdArmed     := false
 
-            if i_showPcCisd and z.pcCisdArmed and not z.pcCisdConfirmed and not na(z.pcSweepCandleOpen) and (bar_index - z.pcSweepCandleBar) <= 4000
+            if i_showPcCisd and z.pcCisdArmed and not z.pcCisdConfirmed and not na(z.pcSweepCandleOpen) and (bar_index - z.pcOpenBar) <= 4000
                 bool pcCrossed = bar_index > z.pcSweepCandleBar and (z.dir == -1 ? (low < z.pcSweepCandleOpen) : (high > z.pcSweepCandleOpen))
                 bool pcClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.pcSweepCandleOpen) : (close > z.pcSweepCandleOpen))
                 if pcCrossed or pcClosed
                     int pcX2 = math.max(bar_index + 8, z.pcSweepCandleBar + 8)
                     if na(z.pcCisdLine)
-                        z.pcCisdLine := line.new(z.pcSweepCandleBar, z.pcSweepCandleOpen, pcX2, z.pcSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
+                        z.pcCisdLine := line.new(z.pcOpenBar, z.pcSweepCandleOpen, pcX2, z.pcSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
                     else
                         line.set_x2(z.pcCisdLine, pcX2)
                     if i_showCisdText
