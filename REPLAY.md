@@ -11,3 +11,11 @@ Use the same symbols, timeframes, sessions, settings and history for each compar
 ## What can change
 
 The active HTF and BIAS candles, session levels and optional wick previews update live. The previous BIAS request uses prior OHLC and only the known current open. Pair data uses lookahead off and timestamp matching. Feed revisions remain possible. SMT can be recognized after the original pivot and drawn back to that pivot. The drawing origin is not the notification time. A later invalidation deliberately removes earlier markings. No claim of zero repainting or measured speedup is made.
+
+## v0.8.28 one-minute sweeps
+
+Use a 15m pairing and the chart timezone UTC+05:30. Compare the December 22 reference screenshots.
+
+- USDCHF around 17:00. Check the local X near 0.86525 and the separate PCH near 0.86528. Verify the breaker starts at the local pivot, with the lower edge near 0.86506. Compare each CISD to its own sweep open after the confirming close.
+- BTCUSD around 18:00. Check X near 45,460, with no older X near 45,500 replacing it. Check the lower breaker edge around 45,410 and unchanged SMT endpoints.
+- Mirror on a low sweep. An independent pullback ends the push. Inside bars do not. PCH/PCL events expire at the next HTF boundary. Existing setup invalidation still uses the final peak.
