@@ -35,3 +35,9 @@ Enable **Settings → Inputs → Diagnostics → Show setup dashboard**. The bot
 The setup row reports the current confirmation gate. The SMT row shows stored validity before that gate. Pair status describes the current bar only. Last event covers both directions and reports the most recently processed SMT invalidation, FVG invalidation or ERL hit. Numbers after @ are chart bar indices. No line means the sweep bar is known but no separate line is available.
 
 For replay, compare USDJPY 1H with the panel off and on. Check the PC CISD open against the marked sweep, then step through an inside bar and a breakout. Change direction and try an unavailable rank to check that previous values clear. Confirm drawings match with the panel disabled.
+
+## v0.8.21 SMT feed validation
+
+Only paired candles with matching opening times and both high and low available contribute new pair prices. The primary chart still tracks sweeps during gaps. Existing divergence retains its normal invalidation rules. The adjacent-bar tolerance still uses genuine neighboring observations.
+
+Replay a session gap on USDCHF/DXY with Diagnostics enabled. During a time mismatch or missing candle, the pair plots should be empty and no new SMT should form. After synchronization, check that a complementary break of the reference clears the old divergence and dependent confirmations. Repeat for BTCUSD/ETHUSD on daily bars.

@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.20]", shorttitle="ICT 0.8.20", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.21]", shorttitle="ICT 0.8.21", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -672,8 +672,13 @@ getSwingExtremeBetween(int startB, int endB, bool findLow) =>
 // ============================================================================
 // MODULE 8 & 9A: SMT DATA & INSIDE-BAR-FILTERED STRUCTURAL LTF SWING POOL
 // ============================================================================
-[smtH, smtL, smtTime] = request.security(smtSymbol, timeframe.period, [high, low, time], lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[rawPairHigh, rawPairLow, smtTime] = request.security(smtSymbol, timeframe.period, [high, low, time], lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
 bool smtTimeMatch = not na(smtTime) and smtTime == time
+// A closed pair session can forward-fill an older candle. Never consume it as a fresh extreme.
+bool pairComplete = not na(rawPairHigh) and not na(rawPairLow)
+bool pairReady = smtTimeMatch and pairComplete
+float smtH = pairReady ? rawPairHigh : na
+float smtL = pairReady ? rawPairLow : na
 plot(i_feedDebug and smtTimeMatch ? smtH : na, "SMT pair high", display=display.data_window, precision=6)
 plot(i_feedDebug and smtTimeMatch ? smtL : na, "SMT pair low", display=display.data_window, precision=6)
 plot(i_feedDebug ? (smtTimeMatch ? 1 : 0) : na, "SMT pair time match", display=display.data_window, precision=0)
@@ -1265,7 +1270,7 @@ updateFvgList(array<FvgZone> list) =>
                     int   swgEndBar    = z.tapPeakBar
                     float swgEndPrice  = z.tapPeakPrice
 
-                    if z.state == STATE_MITIGATED and not na(smtH) and i_showSmt and i_showSwingSmt and not na(z.tapPeakPrice)
+                    if z.state == STATE_MITIGATED and pairReady and i_showSmt and i_showSwingSmt and not na(z.tapPeakPrice)
                         bool isStrictNewExt = na(z.bestTapExtreme) or (z.dir == -1 ? z.tapPeakPrice > z.bestTapExtreme : z.tapPeakPrice < z.bestTapExtreme)
 
                         // Priority 1: Displacement candle C2 (chart C3) — allowed on new extreme or priority upgrade
@@ -1340,7 +1345,7 @@ updateFvgList(array<FvgZone> list) =>
                     float candMitS   = float(na)
                     bool  currTappedFvg = z.dir == 1 ? currHtf.l <= z.top : currHtf.h >= z.bot
 
-                    if z.state == STATE_MITIGATED and currTappedFvg and (not z.prevConfSwept or currHtfBar == z.tapPeakBar) and not z.swingSmtValid and not trigSwingSmt and not na(smtH) and i_showSmt and i_showMitSmt and nHtf >= 2
+                    if z.state == STATE_MITIGATED and currTappedFvg and (not z.prevConfSwept or currHtfBar == z.tapPeakBar) and not z.swingSmtValid and not trigSwingSmt and pairReady and i_showSmt and i_showMitSmt and nHtf >= 2
                         int mIdx = nHtf - 2
                         while mIdx >= 0 and not trigMitSmt
                             HtfCandle prevC = array.get(htfCandles, mIdx)
@@ -1693,7 +1698,7 @@ if barstate.islast
             biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.20  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.21  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1733,9 +1738,9 @@ if dbgEnabled and barstate.islast
     array<int> scores = array.new_int()
     for candidate in pool
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
-    string feed = na(smtH) or na(smtL) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
+    string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = biasEnabled ? (biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)) : "Off"
-    dbgRow(dbgPanel, 0, "ICT 0.8.20", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.21", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", timeframe.period + " → " + pairedHtf + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))
