@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.27b]", shorttitle="ICT .8.27b", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v1.0.0]", shorttitle="ICT 1.0.0", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -664,7 +664,7 @@ replaceSweepMarker(line oldLn, label oldLb, int x1, int x2, float price, color l
 
 getSwingExtremeBetween(int startB, int endB, bool findLow) =>
     float ext = float(na)
-    int maxOff = math.min(bar_index - startB, 500)
+    int maxOff = math.min(bar_index - startB, 4000)
     int minOff = math.max(bar_index - endB, 0)
     if maxOff >= minOff
         for off = minOff to maxOff
@@ -1529,7 +1529,7 @@ updateFvgList(array<FvgZone> list) =>
                             armBreakerForZone(z, selLiqBar, z.tapPeakBar, selLiqPrice)
 
                             if i_showSwgSweep
-                                string xTxt = sameSwingOverlap ? (z.dir == -1 ? "X / X (PCH)" : "X / X (PCL)") : "X"
+                                string xTxt = sameSwingOverlap and i_showPcSweep ? (z.dir == -1 ? "X / X (PCH)" : "X / X (PCL)") : "X"
                                 color  xCol = z.dir == -1 ? color.new(#e63946, 0) : color.new(#2196f3, 0)
                                 color  lCol = z.dir == -1 ? color.new(#e63946, 25) : color.new(#2196f3, 25)
                                 [nl, nlb] = replaceSweepMarker(z.liqSweepLine, z.liqSweepLbl, selLiqBar, selLiqEnd, selLiqPrice, lCol, xCol, xTxt)
@@ -1540,7 +1540,8 @@ updateFvgList(array<FvgZone> list) =>
                             if alertClose and notifySweep and not sameSwingOverlap
                                 queueNotice(z, z.dir == 1 ? "PCL" : "PCH", selPcPrice)
                             clearPcCisdState(z)
-                            if not sameSwingOverlap
+                            // Shared pivots use one delivery line. Preserve PC delivery when regular CISD is off.
+                            if not sameSwingOverlap or not i_showCisd or na(z.liqOpenBar)
                                 // PC delivery belongs to the actual PCH/PCL sweep, even when X uses the outer pivot.
                                 z.pcOpenBar := pcDeliveryBar(z.dir, selPcBar, selPcEnd)
                                 z.pcCisdArmed := not na(z.pcOpenBar) and bar_index - z.pcOpenBar <= 4000
@@ -1552,7 +1553,7 @@ updateFvgList(array<FvgZone> list) =>
                                 if not z.brkArmed and not z.brkConfirmed
                                     armBreakerForZone(z, selPcBar, selPcEnd, selPcPrice)
 
-                            if i_showPcSweep and not sameSwingOverlap
+                            if i_showPcSweep and (not sameSwingOverlap or not i_showSwgSweep)
                                 if z.dir == -1
                                     [pl, plb] = replaceSweepMarker(z.pcSweepLine, z.pcSweepLbl, selPcBar, selPcEnd, selPcPrice, color.new(#f4a261, 10), color.new(#e63946, 0), "X (PCH)")
                                     z.pcSweepLine := pl
@@ -1766,7 +1767,7 @@ if barstate.islast
         biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.27b  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v1.0.0  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1808,7 +1809,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = not biasEnabled ? "Off" : not biasReady ? "Waiting" : formatTfLabel(biasTf) + (partialBias ? " partial" : "")
-    dbgRow(dbgPanel, 0, "ICT 0.8.27b", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 1.0.0", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", formatTfLabel(timeframe.period) + " → " + formatTfLabel(pairedHtf) + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))

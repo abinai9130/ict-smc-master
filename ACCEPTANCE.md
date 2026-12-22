@@ -1,10 +1,10 @@
-# ICT/SMC Master · v0.9.0 acceptance checklist
+# ICT/SMC Master · v1.0.0 acceptance checklist
 
-Candidate source is v0.8.27b. All checks below are pending. Use standard candles and the original feed, comparison symbol and settings. Screenshot times are UTC+05:30. Record the symbol, timestamp, timeframe, expected and actual result, and screenshot for each discrepancy.
+Candidate source is v1.0.0. All checks below are pending. Use standard candles and the original feed, comparison symbol and settings. Screenshot times are UTC+05:30. Record the symbol, timestamp, timeframe, expected and actual result, and screenshot for each discrepancy.
 
 ## Chart replay
 
-- [ ] Replace the entire Pine Editor contents with the candidate. Compile, add one instance and confirm the HUD reads v0.8.27b.
+- [ ] Replace the entire Pine Editor contents with the candidate. Compile, add one instance and confirm the HUD reads v1.0.0.
 - [ ] OANDA GBPCAD/EURCAD 15m paired with 4H. On Dec 22 around 17:15–17:45 check the recent X near 1.8361. Exclude inside bars and preserve the older SMT reference.
 - [ ] OANDA USDCHF/DXY 1m around 17:00. Check separate X and PCH near 0.86525 and 0.86528. Check the local breaker and each directional CISD open.
 - [ ] CRYPTO BTCUSD/ETHUSD 1m around 18:00. Keep X near 45,460 when price sweeps the older 45,500 level. Compare DIV endpoints with the reference.
@@ -18,4 +18,4 @@ Candidate source is v0.8.27b. All checks below are pending. Use standard candles
 
 - [ ] Enable alerts and create an Any alert() function call alert. Verify one combined notification per qualifying live close and none for wick previews.
 - [ ] Reload at the same cutoff and compare closed bars. Record Pine Profiler results and any runtime errors. See [replay notes](REPLAY.md).
-- [ ] Record reviewer, date, evidence and outstanding issues. Approve or return for correction before tagging a stable release.
+- [ ] Record reviewer, date, evidence and outstanding issues. Approve or return for correction before client deployment.
