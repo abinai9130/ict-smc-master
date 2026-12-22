@@ -1,0 +1,1597 @@
+//@version=6
+indicator("ICT/SMC Master Indicator [v0.8.8]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+
+// ============================================================================
+// MODULE 1: CONFIGURATION
+// ============================================================================
+// --- Killzones, Midnight Open & Asia/CBDR/Flout/ONS ---
+bool   kz_filter         = input.bool(true, "Show Killzones", group="killzones")
+string fx_indices_filter = input.string("Indices", "Forex or Indices", options=["Forex", "Indices"], inline="kz", group="killzones")
+string kz_style          = input.string("Label", "Killzone Style", options=["Label", "Top", "Bottom"], inline="kz", group="killzones")
+color  asia_color        = input.color(color.new(#ea7e7e, 80), "Asia Color", inline="kz_color", group="killzones")
+color  lokz_color        = input.color(color.new(#6c66db, 80), "London Color", inline="kz_color", group="killzones")
+color  nykz_color        = input.color(color.new(#57b070, 80), "NY Color", inline="kz_color", group="killzones")
+string vert_line_style   = input.string(defval=line.style_solid, title="Vertical Line Style", options=[line.style_solid, line.style_dotted, line.style_dashed], group="killzones")
+string hide_lines        = input.string("60", "Hide Daily Profile above __ Minutes", options=["15", "30", "60", "120", "240"], group="killzones")
+
+bool   show_daily        = input.bool(true, "Vertical Line at Daily Open", group="Midnight Open")
+bool   show_mnoline      = input.bool(true, "Show Midnight-Opening-Line", group="Midnight Open", inline="mno")
+color  mno_color         = input.color(color.new(color.orange, 65), title="", group="Midnight Open", inline="mno")
+
+string sessionInput      = input.string("Asia", "", options=["Asia", "CBDR", "Flout", "ONS"], group="Asia, CBDR, Flout")
+bool   show_asia         = input.bool(true, "Show Range", group="Asia, CBDR, Flout", inline="showasia")
+bool   extend_asia       = input.bool(true, "Extend High/Low", group="Asia, CBDR, Flout", inline="showasia")
+string asia_range_type   = input.string("Wicks", "Use Wicks or Bodies for Range", options=["Wicks", "Bodies"], group="Asia, CBDR, Flout")
+bool   pipsFilter        = input.bool(false, "Range Filter", tooltip="to check if asia consolidated", group="Asia, CBDR, Flout", inline="rangefilter")
+int    maxPips           = input.int(30, "maximum pips", tooltip="eu asia range should be < 30 pips", group="Asia, CBDR, Flout", inline="rangefilter")
+
+string GRP_LIQ = "Liquidity, Sweeps & ERL"
+bool   i_showLiqLines   = input.bool(true, "Show Liquidity Lines", group=GRP_LIQ)
+bool   i_showPshPsl     = input.bool(false, "Show Prev Session (PSH/PSL)", group=GRP_LIQ)
+color  i_sessLiqColor   = input.color(color.new(#e9c46a, 15), "Session Liq Color", group=GRP_LIQ)
+bool   i_showPdhPdl     = input.bool(true, "Show Prev Day (PDH/PDL)", group=GRP_LIQ)
+color  i_pdColor        = input.color(color.new(#f4a261, 10), "Prev Day Color", group=GRP_LIQ)
+bool   i_showPwhPwl     = input.bool(true, "Show Prev Week (PWH/PWL)", group=GRP_LIQ)
+color  i_pwColor        = input.color(color.new(#4361ee, 10), "Prev Week Color", group=GRP_LIQ)
+int    i_liqPivotLen    = input.int(2, "LTF Swing Pivot Length (X)", minval=1, maxval=10, group=GRP_LIQ)
+float  i_fvgApproachAtr = input.float(0.50, "FVG Approach Buffer (ATR)", minval=0.0, maxval=3.0, step=0.05, group=GRP_LIQ)
+bool   i_showErlLine    = input.bool(true, "Show Active ERL Target", group=GRP_LIQ)
+color  i_erlColor       = input.color(color.new(#e63946, 10), "ERL Target Color", group=GRP_LIQ)
+bool   i_showPcSweep    = input.bool(true, "Show Latest HTF PC Sweep (X PCH / X PCL)", group=GRP_LIQ)
+bool   i_showSwgSweep   = input.bool(true, "Show Latest LTF Swing Sweep (X)", group=GRP_LIQ)
+int    i_maxConfHist    = input.int(3, "Recent Confirmed FVGs Kept", minval=1, maxval=20, group=GRP_LIQ)
+
+string GRP_OPEN = "True Day Open & HTF Open"
+bool   i_showTdo        = input.bool(true, "Show True Day Open", group=GRP_OPEN)
+color  i_tdoColor       = input.color(color.new(#9b5de5, 10), "TDO Color", group=GRP_OPEN)
+bool   i_showHtfOpen    = input.bool(true, "Show HTF Open Price", group=GRP_OPEN)
+color  i_htfOpenColor   = input.color(color.new(#131722, 15), "HTF Open Color", group=GRP_OPEN)
+
+string GRP_FVG = "HTF Fair Value Gap (FVG)"
+bool   i_showFvg        = input.bool(true, "Display HTF FVG", group=GRP_FVG)
+bool   i_showFvgText    = input.bool(true, "With FVG Text", group=GRP_FVG)
+bool   i_showFvgMid     = input.bool(true, "Show FVG 50% Midpoint", group=GRP_FVG)
+int    i_maxFvgPerDir   = input.int(3, "FVGs Per Direction", minval=1, maxval=10, group=GRP_FVG)
+int    i_fvgExtendBars  = input.int(6, "FVG Right Extension", minval=1, maxval=30, group=GRP_FVG)
+string i_invRule        = input.string("HTF Candle Close", "FVG Invalidation Rule", options=["HTF Candle Close", "LTF Candle Close", "Wick Through", "Full Traversal"], group=GRP_FVG)
+color  i_bullFvgColor   = input.color(color.new(#2196f3, 82), "Bullish FVG Color", group=GRP_FVG)
+color  i_bearFvgColor   = input.color(color.new(#f4a261, 75), "Bearish FVG Color", group=GRP_FVG)
+color  i_mitFvgColor    = input.color(color.new(#9e9e9e, 85), "Mitigated FVG Color", group=GRP_FVG)
+
+string GRP_SMT = "SMT Divergence (LTF Display, FVG-Gated)"
+bool   i_showSmt        = input.bool(true, "Display SMT", group=GRP_SMT)
+bool   i_showSmtText    = input.bool(true, "With SMT Pair Text", group=GRP_SMT)
+bool   i_showSwingSmt   = input.bool(true, "Swing SMT (Imbalance Leg C2-C4 & LTF Swings)", group=GRP_SMT)
+bool   i_showMitSmt     = input.bool(true, "Mitigation SMT (FVG-Tap HTF Candles Only)", group=GRP_SMT)
+string i_smtMaxTf       = input.string("15", "Show SMT Only on LTF <= __ Min", options=["5", "15", "30", "60", "240", "All"], group=GRP_SMT)
+bool   i_autoSmtPair    = input.bool(true, "Automatic SMT Pair Detection?", group=GRP_SMT)
+string i_smtManualSym   = input.symbol("CME_MINI:ES1!", "Manual SMT Pair", group=GRP_SMT)
+bool   i_smtManualInv   = input.bool(false, "Inverse? (Manual)", group=GRP_SMT)
+color  i_smtColor       = input.color(color.new(#7b2cbf, 10), "SMT Line Color", group=GRP_SMT)
+
+string GRP_CISD = "CISD & PC CISD (FVG + SMT Gated)"
+bool   i_showCisd       = input.bool(true, "Show CISD (X Sweep Open - Dotted)", group=GRP_CISD)
+bool   i_showPcCisd     = input.bool(true, "Show PC CISD (X PCH/PCL Open - Dotted)", group=GRP_CISD)
+bool   i_showCisdText   = input.bool(true, "Show CISD Labels", group=GRP_CISD)
+color  i_cisdColor      = input.color(color.new(#2962ff, 0), "CISD Line Color", group=GRP_CISD)
+
+string GRP_BRK = "Breaker Blocks (FVG + SMT Gated)"
+bool   i_showBrk        = input.bool(true, "Show Breaker Blocks (BRK)", group=GRP_BRK)
+bool   i_showBrkText    = input.bool(true, "Show BRK Label", group=GRP_BRK)
+color  i_brkColor       = input.color(color.new(#f06292, 82), "BRK Box Color", group=GRP_BRK)
+color  i_brkBorderCol   = input.color(color.new(#f06292, 65), "BRK Border Color", group=GRP_BRK)
+
+string GRP_HTF = "HTF Candles (Right Margin)"
+bool   i_showHtfCandle  = input.bool(true, "Show HTF Candles", group=GRP_HTF)
+int    i_maxHtfCandles  = input.int(4, "Max Candles", minval=2, maxval=10, group=GRP_HTF)
+int    i_htfOffsetBars  = input.int(12, "Right-Margin Offset", minval=4, maxval=50, group=GRP_HTF)
+int    i_htfCandleWidth = input.int(2, "Candle Width (Bars)", minval=2, maxval=10, step=2, group=GRP_HTF)
+int    i_htfCandleGap   = input.int(1, "Candle Spacing (Bars)", minval=1, maxval=10, group=GRP_HTF)
+bool   i_showHtfSweep   = input.bool(true, "Show HTF Inter-Candle Sweep Lines", group=GRP_HTF)
+color  i_htfSweepCol    = input.color(color.new(#2196f3, 15), "HTF Sweep Line Color", group=GRP_HTF)
+bool   i_showHtfMarFvg  = input.bool(true, "Show FVGs on HTF Candles", group=GRP_HTF)
+color  i_htfBullBody    = input.color(color.new(#2196f3, 0), "Bull Body", group=GRP_HTF)
+color  i_htfBearBody    = input.color(color.new(#131722, 0), "Bear Body", group=GRP_HTF)
+color  i_htfBullWick    = input.color(color.new(#2196f3, 0), "Bull Wick", group=GRP_HTF)
+color  i_htfBearWick    = input.color(color.new(#131722, 0), "Bear Wick", group=GRP_HTF)
+color  i_htfMarFvgCol   = input.color(color.new(#9e9e9e, 80), "HTF Margin FVG Color", group=GRP_HTF)
+
+string GRP_HUD = "Status HUD"
+bool   i_showHud        = input.bool(true, "Show Top-Right Info", group=GRP_HUD)
+color  i_hudTextColor   = input.color(color.new(#131722, 0), "HUD Text Color", group=GRP_HUD)
+
+// ============================================================================
+// MODULE 2: CONSTANTS, UDTs & UNIFIED 6-PAIR TIMEFRAME ALIGNMENT
+// ============================================================================
+int STATE_ACTIVE      = 0
+int STATE_MITIGATED   = 1
+int STATE_INVALIDATED = 2
+int STATE_COMPLETED   = 3
+
+type HtfCandle
+    int   id
+    float o
+    float h
+    float l
+    float c
+    int   startBar
+    int   endBar
+    int   highBar
+    int   lowBar
+    float smtAtHigh
+    float smtAtLow
+    float smtH          // True highest SMT pair high across this HTF candle
+    float smtL          // True lowest SMT pair low across this HTF candle
+
+type LiqPoint
+    int   dir
+    float price
+    int   barIdx
+    float smtVal        // Correlated pair SMT value at this LTF swing
+    bool  taken
+
+type ConfirmedFvgBundle
+    line  pcSweepLine
+    label pcSweepLbl
+    line  liqSweepLine
+    label liqSweepLbl
+    line  cisdLine
+    label cisdLbl
+    line  pcCisdLine
+    label pcCisdLbl
+    box   brkBox
+
+type FvgZone
+    int   dir
+    float top
+    float bot
+    float mid
+    int   startBar
+    int   imbStartBar         // First LTF bar of imbalance leg (c1.startBar / chart C2)
+    int   imbEndBar           // Last LTF bar of imbalance leg (c3.endBar / chart C4)
+    int   fvgC3HtfId          // HTF candle ID of the 3rd FVG candle (end of imbalance leg C2..C4)
+    int   state
+    bool  touchedNear
+    int   tappedBar
+    float rangeExtreme        // True dealing-range ERL tracked while FVG is active
+    float erlTarget           // Locked ERL target once FVG is tapped
+    // Imbalance leg candle 1 (C2 in chart annotations)
+    float fvgC1Price
+    int   fvgC1Bar
+    float fvgC1SmtHtf
+    float fvgC1SmtBar
+    // Imbalance leg candle 2 / displacement candle (C3 in chart annotations)
+    float fvgC2Price
+    int   fvgC2Bar
+    float fvgC2SmtHtf
+    float fvgC2SmtBar
+    // Imbalance leg candle 3 (C4 in chart annotations)
+    float fvgC3Price
+    int   fvgC3Bar
+    float fvgC3SmtHtf
+    float fvgC3SmtBar
+    // FVG tap peak tracking
+    float bestTapExtreme      // Locked true swing extreme of Swing SMT
+    float tapPeakPrice        // Running structural peak (highest high / lowest low) during FVG tap
+    int   tapPeakBar          // Bar index of tapPeakPrice
+    float tapPeakSmt          // Current HTF SMT extreme during FVG tap
+    float tapPeakSmtBar       // Exact LTF bar SMT extreme at tapPeakBar (+/- 1 bar tolerance)
+    // Swing SMT state & dynamic invalidation
+    bool  swingSmtValid       // Per-FVG Swing SMT validity
+    int   swgPriority         // Active Swing SMT priority (1=C3/fvgC2, 2=C2/fvgC1, 3=C4/fvgC3, 4=LTF swing)
+    int   swgRefBar           // Reference bar of active Swing SMT
+    float swgRefP             // Reference primary extreme of active Swing SMT
+    float swgRefS             // Reference SMT pair extreme of active Swing SMT
+    bool  swgPrimBroke        // True once primary takes swgRefP
+    bool  swgPairBroke        // True once SMT pair takes swgRefS (both true => invalidated)
+    int   swgInvRefBar        // Last invalidated Swing SMT reference bar (prevents reappearing)
+    // HTF Mitigation SMT state & dynamic invalidation (FVG-tap candles only, C5->C6/C7/C8)
+    bool  mitSmtValid         // Per-FVG HTF Mitigation SMT validity (only when no Swing SMT)
+    int   mitRefBar           // Reference bar of active HTF Mitigation SMT
+    float mitRefP             // Reference primary HTF extreme of active Mitigation SMT
+    float mitRefS             // Reference SMT pair HTF extreme of active Mitigation SMT
+    bool  mitPrimBroke        // True once primary takes mitRefP
+    bool  mitPairBroke        // True once SMT pair takes mitRefS (both true => invalidated)
+    int   mitInvRefBar        // Last invalidated Mitigation SMT reference bar
+    // Confirmation & structure tracking
+    int   confHtfId           // HTF candle ID where current confirmations were placed
+    float confExtreme         // Extreme price of the current confirmation leg
+    bool  prevConfSwept       // True once a newer HTF candle strictly exceeds confExtreme
+    bool  cisdArmed           // True after an LTF X sweep arms CISD on the sweeping candle
+    bool  cisdConfirmed       // True once a confirmed candle closes through the X sweeping candle's open
+    float liqSweepCandleOpen  // Exact Open price of the candle that swept X High / X Low
+    int   liqSweepCandleBar   // Exact Bar index of the candle that swept X High / X Low
+    float liqSweepCandleExt   // Extreme (high/low) of the candle that swept X High / X Low
+    bool  pcCisdArmed         // True after an HTF PCH/PCL sweep arms PC CISD on the sweeping candle
+    bool  pcCisdConfirmed     // True once a confirmed candle closes through the PCH/PCL sweeping candle's open
+    float pcSweepCandleOpen   // Open price of the candle that swept PCH/PCL
+    int   pcSweepCandleBar    // Bar index of the candle that swept PCH/PCL
+    float pcSweepCandleExt    // Extreme (high/low) of the candle that swept PCH/PCL
+    bool  brkArmed            // True after X or X(PCH/PCL) sweep arms the Breaker structure
+    bool  brkConfirmed        // True once displacement closes through Low/High of Swing
+    float brkTop              // Top of Breaker zone
+    float brkBot              // Bottom of Breaker zone
+    int   brkBar              // Left bar of Breaker zone
+    // Drawing handles
+    box   zoneBox
+    line  midLine
+    label txtLbl
+    line  swingSmtLine
+    label swingSmtLbl
+    line  mitSmtLine
+    label mitSmtLbl
+    line  pcSweepLine
+    label pcSweepLbl
+    line  liqSweepLine
+    label liqSweepLbl
+    line  cisdLine
+    label cisdLbl
+    line  pcCisdLine
+    label pcCisdLbl
+    box   brkBox
+
+int tfSec = timeframe.in_seconds()
+
+getPairedHtf() =>
+    string htf = switch tfSec
+        60    => "15"
+        300   => "60"
+        900   => "240"
+        3600  => "D"
+        14400 => "W"
+        86400 => "M"
+        => "240"
+    htf
+
+bool isAlignedTf = tfSec == 60 or tfSec == 300 or tfSec == 900 or tfSec == 3600 or tfSec == 14400 or tfSec == 86400
+
+formatTfLabel(string tf) =>
+    switch tf
+        "1"   => "1M"
+        "5"   => "5M"
+        "15"  => "15M"
+        "60"  => "1H"
+        "240" => "4H"
+        "D"   => "1D"
+        "1D"  => "1D"
+        "W"   => "1W"
+        "1W"  => "1W"
+        "M"   => "1M"
+        "1M"  => "1M"
+        => tf
+
+resolveSmtPair() =>
+    string tk   = str.upper(syminfo.ticker)
+    string pfx  = syminfo.prefix
+    string sym  = i_smtManualSym
+    string disp = i_smtManualSym
+    bool   inv  = i_smtManualInv
+    if i_autoSmtPair
+        inv := false
+        if str.contains(tk, "XAUUSD")
+            sym  := pfx + ":XAGUSD"
+            disp := "XAGUSD"
+        else if str.contains(tk, "XAGUSD")
+            sym  := pfx + ":XAUUSD"
+            disp := "XAUUSD"
+        else if str.contains(tk, "EURUSD")
+            sym  := pfx + ":GBPUSD"
+            disp := "GBPUSD"
+        else if str.contains(tk, "GBPUSD")
+            sym  := pfx + ":EURUSD"
+            disp := "EURUSD"
+        else if str.contains(tk, "AUDUSD")
+            sym  := pfx + ":NZDUSD"
+            disp := "NZDUSD"
+        else if str.contains(tk, "NZDUSD")
+            sym  := pfx + ":AUDUSD"
+            disp := "AUDUSD"
+        else if str.contains(tk, "EURJPY")
+            sym  := pfx + ":GBPJPY"
+            disp := "GBPJPY"
+        else if str.contains(tk, "GBPJPY")
+            sym  := pfx + ":EURJPY"
+            disp := "EURJPY"
+        else if str.contains(tk, "EURCAD")
+            sym  := pfx + ":GBPCAD"
+            disp := "GBPCAD"
+        else if str.contains(tk, "GBPCAD")
+            sym  := pfx + ":EURCAD"
+            disp := "EURCAD"
+        else if str.contains(tk, "USDJPY") or str.contains(tk, "USDCAD") or str.contains(tk, "USDCHF")
+            sym  := "TVC:DXY"
+            disp := "DXY"
+        else if str.contains(tk, "NAS100") or str.contains(tk, "NDX") or str.contains(tk, "NQ")
+            sym  := "SP:SPX"
+            disp := "SPX"
+        else if str.contains(tk, "US30") or str.contains(tk, "DJI") or str.contains(tk, "YM")
+            sym  := "NASDAQ:NDX"
+            disp := "NAS100"
+        else if str.contains(tk, "BTC")
+            sym  := pfx + ":ETHUSD"
+            disp := "ETHUSD"
+        else if str.contains(tk, "ETH")
+            sym  := pfx + ":BTCUSD"
+            disp := "BTCUSD"
+        else if str.contains(tk, "DXY")
+            sym  := "OANDA:EURUSD"
+            disp := "EURUSD"
+            inv  := true
+    [sym, disp, inv]
+
+string pairedHtf     = getPairedHtf()
+int    chartTfMin    = int(tfSec / 60)
+int    hideAboveMin  = int(str.tonumber(hide_lines))
+bool   showDailyProf = chartTfMin <= hideAboveMin
+bool   showSmtOnTf   = i_smtMaxTf == "All" or chartTfMin <= int(str.tonumber(i_smtMaxTf))
+float  atrBuf        = ta.atr(14) * i_fvgApproachAtr
+[smtSymbol, smtShortName, smtIsInverse] = resolveSmtPair()
+
+// ============================================================================
+// MODULE 3: SESSIONS ENGINE (Killzones, Midnight Open & Asia/CBDR/Flout/ONS)
+// ============================================================================
+is_newbar(string sess) =>
+    int t = time("D", sess, timezone="America/New_York")
+    (na(t[1]) and not na(t)) or t[1] < t
+
+is_session(string sess) =>
+    not na(time("D", sess, timezone="America/New_York"))
+
+var float  top_bottom = 0
+var color  kz_color   = color(na)
+var bool   in_kz      = false
+var string kz_text    = ""
+
+var float kzCurrHigh   = float(na)
+var float kzCurrLow    = float(na)
+var int   kzCurrStart  = int(na)
+var float lastPsh      = float(na)
+var float lastPsl      = float(na)
+var int   lastPshStart = int(na)
+
+if timeframe.in_seconds() < timeframe.in_seconds("60")
+    if kz_filter
+        if fx_indices_filter == "Forex"
+            if not na(time(timeframe.period, "2000-0000", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := asia_color
+                kz_text  := "asia"
+            else if not na(time(timeframe.period, "0200-0500", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := lokz_color
+                kz_text  := "lokz"
+            else if not na(time(timeframe.period, "0700-1000", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := nykz_color
+                kz_text  := "nykz"
+            else
+                in_kz := false
+        else if fx_indices_filter == "Indices"
+            if not na(time(timeframe.period, "2000-0000", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := asia_color
+                kz_text  := "asia"
+            else if not na(time(timeframe.period, "0200-0500", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := lokz_color
+                kz_text  := "lokz"
+            else if not na(time(timeframe.period, "0830-1100", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := nykz_color
+                kz_text  := "ny-am"
+            else if not na(time(timeframe.period, "1330-1600", timezone="America/New_York"))
+                in_kz    := true
+                kz_color := nykz_color
+                kz_text  := "ny-pm"
+            else
+                in_kz := false
+    else
+        in_kz := false
+
+    if in_kz and not in_kz[1]
+        kzCurrStart := bar_index
+        kzCurrHigh  := high
+        kzCurrLow   := low
+    else if in_kz
+        kzCurrHigh := na(kzCurrHigh) ? high : math.max(kzCurrHigh, high)
+        kzCurrLow  := na(kzCurrLow)  ? low  : math.min(kzCurrLow, low)
+    if in_kz[1] and not in_kz and not na(kzCurrHigh)
+        lastPsh      := kzCurrHigh
+        lastPsl      := kzCurrLow
+        lastPshStart := kzCurrStart
+
+    var box  kz_box        = box(na)
+    var line kz_start_line = line(na)
+    var line kz_end_line   = line(na)
+
+    if kz_style == "Label"
+        if in_kz and not in_kz[1]
+            kz_box        := box.new(bar_index, high, bar_index, low, border_color=color.new(color.red, 100), bgcolor=kz_color, text=kz_text, text_size=size.tiny)
+            kz_start_line := line.new(bar_index, high, bar_index, box.get_top(kz_box), color=kz_color, style=vert_line_style)
+            top_bottom    := 0
+        if in_kz[1] and not na(kz_box)
+            box.set_right(kz_box, bar_index)
+            if high > box.get_bottom(kz_box)
+                box.set_bottom(kz_box, 1.0010 * high)
+                box.set_top(kz_box, 1.0015 * high)
+                if not na(kz_start_line)
+                    line.set_y2(kz_start_line, box.get_top(kz_box))
+        if in_kz[1] and not in_kz and not na(kz_box)
+            kz_end_line := line.new(bar_index, high, bar_index, box.get_top(kz_box), color=kz_color, style=vert_line_style)
+    else if kz_style == "Top"
+        top_bottom := 1
+    else if kz_style == "Bottom"
+        top_bottom := 2
+
+    var string session = "2000-0000"
+    if sessionInput == "Asia"
+        session := "2000-0000"
+    else if sessionInput == "CBDR"
+        session := "1400-2000"
+    else if sessionInput == "Flout"
+        session := "1400-0000"
+    else if sessionInput == "ONS"
+        session := "0500-0900"
+
+    var box asiabox = box(na)
+    if is_newbar(session) and show_asia
+        if asia_range_type == "Wicks"
+            asiabox := box.new(bar_index, high, bar_index, low, border_color=color.new(#c78234, 100), bgcolor=asia_color)
+        else if asia_range_type == "Bodies"
+            asiabox := box.new(bar_index, open, bar_index, open, border_color=color.new(#c78234, 100), bgcolor=asia_color)
+    else if is_session(session) and not na(asiabox)
+        box.set_right(asiabox, bar_index + 1)
+        if asia_range_type == "Wicks"
+            if high > box.get_top(asiabox)
+                box.set_top(asiabox, high)
+            if low < box.get_bottom(asiabox)
+                box.set_bottom(asiabox, low)
+        else if asia_range_type == "Bodies"
+            if math.max(open, close) > box.get_top(asiabox)
+                box.set_top(asiabox, math.max(open, close))
+            if math.min(open, close) < box.get_bottom(asiabox)
+                box.set_bottom(asiabox, math.min(open, close))
+
+    var bool can_draw_high = false
+    var line h             = line(na)
+    var line mno_line      = line(na)
+    bool is_new_session    = not na(time(timeframe.period, "0000-0001", timezone="America/New_York"))
+
+    if is_new_session
+        if show_mnoline
+            mno_line := line.new(bar_index, open, bar_index, open, color=mno_color)
+        if not na(asiabox)
+            can_draw_high := true
+            h := line.new(bar_index, box.get_top(asiabox), bar_index, box.get_top(asiabox), color=asia_color)
+    else
+        if can_draw_high and not na(h)
+            if high > line.get_y1(h)
+                can_draw_high := false
+            else
+                line.set_x2(h, bar_index)
+
+    var bool can_draw_low = false
+    var line l            = line(na)
+    if is_new_session
+        if not na(asiabox)
+            can_draw_low := true
+            l := line.new(bar_index, box.get_bottom(asiabox), bar_index, box.get_bottom(asiabox), color=asia_color)
+    else
+        if can_draw_low and not na(l)
+            if low < line.get_y1(l)
+                can_draw_low := false
+            else
+                line.set_x2(l, bar_index)
+
+    if not na(asiabox)
+        float sessRange = (box.get_top(asiabox) - box.get_bottom(asiabox)) * 10000
+        if sessRange > maxPips and pipsFilter
+            box.delete(asiabox)
+            asiabox := box(na)
+            if not na(l)
+                line.delete(l)
+                l := line(na)
+            if not na(h)
+                line.delete(h)
+                h := line(na)
+    if not extend_asia
+        if not na(l)
+            line.delete(l)
+            l := line(na)
+        if not na(h)
+            line.delete(h)
+            h := line(na)
+
+    var line daily_open = line(na)
+    if is_new_session and show_daily
+        daily_open := line.new(bar_index, low, bar_index, high, extend=extend.both, color=color.new(color.gray, 85))
+
+    if not is_new_session and not na(mno_line)
+        line.set_x2(mno_line, bar_index + 1)
+
+plotchar(top_bottom == 1 and in_kz and timeframe.in_seconds() < timeframe.in_seconds("61"), "in_killzone_top", "•", location.top, size=size.tiny, color=color.new(kz_color, 30))
+plotchar(top_bottom == 2 and in_kz and timeframe.in_seconds() < timeframe.in_seconds("61"), "in_killzone_bot", "•", location.bottom, size=size.tiny, color=color.new(kz_color, 30))
+
+// ============================================================================
+// MODULE 4: KEY LEVELS, OPENS & RECENT CONFIRMED FVG ARCHIVE (LAST N FVGs)
+// ============================================================================
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_off)
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_off)
+
+// Exact current forming HTF candle Open (captured live on isNewHtfBar, never lagged by 1 HTF bar)
+var float htfOpen        = open
+var int   htfOpenBar     = bar_index
+var float trueDayOpen    = na
+var int   trueDayOpenBar = bar_index
+var int   dayStartBar    = bar_index
+var int   weekStartBar   = bar_index
+bool isNewHtfBar = ta.change(time(pairedHtf)) != 0
+if isNewHtfBar or bar_index == 0
+    htfOpen    := open
+    htfOpenBar := bar_index
+if ta.change(dayofmonth(time, "America/New_York")) != 0
+    trueDayOpen    := open
+    trueDayOpenBar := bar_index
+if ta.change(time("D")) != 0
+    dayStartBar := bar_index
+if ta.change(time("W")) != 0
+    weekStartBar := bar_index
+
+drawLevel(line ln, label lb, bool cond, int x1, float price, color col, string styleStr, string txt) =>
+    if cond and not na(price) and not na(x1)
+        int safeX1 = math.max(x1, math.max(0, bar_index - 4000))
+        int x2     = bar_index + i_fvgExtendBars
+        line.set_xy1(ln, safeX1, price)
+        line.set_xy2(ln, x2, price)
+        line.set_color(ln, col)
+        line.set_style(ln, styleStr == "dashed" ? line.style_dashed : styleStr == "dotted" ? line.style_dotted : line.style_solid)
+        if txt != ""
+            label.set_xy(lb, x2 + 1, price)
+            label.set_text(lb, txt)
+            label.set_textcolor(lb, col)
+        else
+            label.set_xy(lb, int(na), float(na))
+    else
+        line.set_xy1(ln, int(na), float(na))
+        line.set_xy2(ln, int(na), float(na))
+        label.set_xy(lb, int(na), float(na))
+
+var line  lnPdh = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbPdh = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnPdl = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbPdl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnPwh = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbPwh = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnPwl = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbPwl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnPsh = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbPsh = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnPsl = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbPsl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnTdo = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbTdo = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnHtf = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbHtf = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+var line  lnErl = line.new(int(na), float(na), int(na), float(na), width=1)
+var label lbErl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
+
+var array<ConfirmedFvgBundle> archConfBundles = array.new<ConfirmedFvgBundle>()
+
+deleteBundle(ConfirmedFvgBundle b) =>
+    if not na(b.pcSweepLine)
+        line.delete(b.pcSweepLine)
+    if not na(b.pcSweepLbl)
+        label.delete(b.pcSweepLbl)
+    if not na(b.liqSweepLine)
+        line.delete(b.liqSweepLine)
+    if not na(b.liqSweepLbl)
+        label.delete(b.liqSweepLbl)
+    if not na(b.cisdLine)
+        line.delete(b.cisdLine)
+    if not na(b.cisdLbl)
+        label.delete(b.cisdLbl)
+    if not na(b.pcCisdLine)
+        line.delete(b.pcCisdLine)
+    if not na(b.pcCisdLbl)
+        label.delete(b.pcCisdLbl)
+    if not na(b.brkBox)
+        box.delete(b.brkBox)
+
+archiveFvgConfirmations(FvgZone z) =>
+    bool hasAnyConf = not na(z.pcSweepLine) or not na(z.liqSweepLine) or not na(z.cisdLine) or not na(z.pcCisdLine) or not na(z.brkBox)
+    if hasAnyConf
+        array.push(archConfBundles, ConfirmedFvgBundle.new(z.pcSweepLine, z.pcSweepLbl, z.liqSweepLine, z.liqSweepLbl, z.cisdLine, z.cisdLbl, z.pcCisdLine, z.pcCisdLbl, z.brkBox))
+        while array.size(archConfBundles) > i_maxConfHist
+            deleteBundle(array.shift(archConfBundles))
+
+replaceSweepMarker(line oldLn, label oldLb, int x1, int x2, float price, color lineCol, color txtCol, string txt) =>
+    line  newLn = oldLn
+    label newLb = oldLb
+    if not na(x1) and not na(price) and (bar_index - x1) <= 4000
+        if not na(oldLn)
+            line.delete(oldLn)
+        if not na(oldLb)
+            label.delete(oldLb)
+        int lblX = int(math.round((x1 + x2) / 2.0))
+        newLn := line.new(x1, price, x2, price, color=lineCol, style=line.style_dotted, width=1)
+        newLb := label.new(lblX, price, txt, style=label.style_label_down, color=color.new(color.white, 100), textcolor=txtCol, size=size.small, yloc=yloc.price, textalign=text.align_center)
+    [newLn, newLb]
+
+getSwingExtremeBetween(int startB, int endB, bool findLow) =>
+    float ext = float(na)
+    int maxOff = math.min(bar_index - startB, 500)
+    int minOff = math.max(bar_index - endB, 0)
+    if maxOff >= minOff
+        for off = minOff to maxOff
+            float v = findLow ? low[off] : high[off]
+            ext := na(ext) ? v : (findLow ? math.min(ext, v) : math.max(ext, v))
+    ext
+
+// ============================================================================
+// MODULE 8 & 9A: SMT DATA & INSIDE-BAR-FILTERED STRUCTURAL LTF SWING POOL
+// ============================================================================
+[smtH, smtL] = request.security(smtSymbol, timeframe.period, [high, low], lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+float smtValForHigh = smtIsInverse ? smtL : smtH
+float smtValForLow  = smtIsInverse ? smtH : smtL
+float prevSmtValH   = smtValForHigh[1]
+float prevSmtValL   = smtValForLow[1]
+
+float prevHigh1 = high[1]
+float prevLow1  = low[1]
+
+float leftMaxH = ta.highest(high, i_liqPivotLen)[1]
+float leftMinL = ta.lowest(low,   i_liqPivotLen)[1]
+
+var array<LiqPoint> ltfBslList = array.new<LiqPoint>()
+var array<LiqPoint> ltfSslList = array.new<LiqPoint>()
+
+var bool  candSwgHighActive = false
+var float candSwgHigh       = float(na)
+var float candSwgHighLow    = float(na)
+var int   candSwgHighBar    = int(na)
+var float candSwgHighSmt    = float(na)
+
+var bool  candSwgLowActive  = false
+var float candSwgLow        = float(na)
+var float candSwgLowHigh    = float(na)
+var int   candSwgLowBar     = int(na)
+var float candSwgLowSmt     = float(na)
+
+bool  bslSweptNow   = false
+int   bslSweptBar   = int(na)
+float bslSweptPrice = float(na)
+bool  sslSweptNow   = false
+int   sslSweptBar   = int(na)
+float sslSweptPrice = float(na)
+
+var int   lastBslSweptBar    = int(na)
+var float lastBslSweptPrice  = float(na)
+var int   lastBslSweptByBar  = int(na)
+var float lastBslSweptByOpen = float(na)
+var float lastBslSweptByExt  = float(na)
+var int   lastBslSweptHtfId  = int(na)
+
+var int   lastSslSweptBar    = int(na)
+var float lastSslSweptPrice  = float(na)
+var int   lastSslSweptByBar  = int(na)
+var float lastSslSweptByOpen = float(na)
+var float lastSslSweptByExt  = float(na)
+var int   lastSslSweptHtfId  = int(na)
+
+var int   lastPchSweptBar    = int(na)
+var float lastPchSweptPrice  = float(na)
+var int   lastPchSweptByBar  = int(na)
+var float lastPchSweptByOpen = float(na)
+var float lastPchSweptByExt  = float(na)
+var int   lastPchSweptHtfId  = int(na)
+
+var int   lastPclSweptBar    = int(na)
+var float lastPclSweptPrice  = float(na)
+var int   lastPclSweptByBar  = int(na)
+var float lastPclSweptByOpen = float(na)
+var float lastPclSweptByExt  = float(na)
+var int   lastPclSweptHtfId  = int(na)
+
+// ============================================================================
+// MODULE 5, 6, 8B, 9B, 10 & 11(BRK): HTF CANDLES, FVGs, SMT, SWEEPS, CISD & BRK
+// ============================================================================
+var array<HtfCandle> htfCandles  = array.new<HtfCandle>()
+var array<FvgZone>   bullFvgs    = array.new<FvgZone>()
+var array<FvgZone>   bearFvgs    = array.new<FvgZone>()
+var int              htfCandleId = 0
+
+// Confirmed HTF structural swing high/low tracker (for invalidating stale FVGs after BOS/MSS)
+var float lastHtfSwgHigh    = float(na)
+var int   lastHtfSwgHighBar = int(na)
+var float lastHtfSwgLow     = float(na)
+var int   lastHtfSwgLowBar  = int(na)
+
+clearCisdState(FvgZone z) =>
+    if not na(z.cisdLine)
+        line.delete(z.cisdLine)
+        z.cisdLine := line(na)
+    if not na(z.cisdLbl)
+        label.delete(z.cisdLbl)
+        z.cisdLbl := label(na)
+    z.cisdArmed          := false
+    z.cisdConfirmed      := false
+    z.liqSweepCandleOpen := float(na)
+    z.liqSweepCandleBar  := int(na)
+    z.liqSweepCandleExt  := float(na)
+
+clearPcCisdState(FvgZone z) =>
+    if not na(z.pcCisdLine)
+        line.delete(z.pcCisdLine)
+        z.pcCisdLine := line(na)
+    if not na(z.pcCisdLbl)
+        label.delete(z.pcCisdLbl)
+        z.pcCisdLbl := label(na)
+    z.pcCisdArmed       := false
+    z.pcCisdConfirmed   := false
+    z.pcSweepCandleOpen := float(na)
+    z.pcSweepCandleBar  := int(na)
+    z.pcSweepCandleExt  := float(na)
+
+clearBrkState(FvgZone z) =>
+    if not na(z.brkBox)
+        box.delete(z.brkBox)
+        z.brkBox := box(na)
+    z.brkArmed     := false
+    z.brkConfirmed := false
+    z.brkTop       := float(na)
+    z.brkBot       := float(na)
+    z.brkBar       := int(na)
+
+clearSwingSmtVisuals(FvgZone z) =>
+    if not na(z.swingSmtLine)
+        line.delete(z.swingSmtLine)
+        z.swingSmtLine := line(na)
+    if not na(z.swingSmtLbl)
+        label.delete(z.swingSmtLbl)
+        z.swingSmtLbl := label(na)
+    z.swingSmtValid  := false
+    z.swgPriority    := 99
+    z.swgRefBar      := int(na)
+    z.swgRefP        := float(na)
+    z.swgRefS        := float(na)
+    z.swgPrimBroke   := false
+    z.swgPairBroke   := false
+    z.bestTapExtreme := float(na)
+
+clearMitSmtVisuals(FvgZone z) =>
+    if not na(z.mitSmtLine)
+        line.delete(z.mitSmtLine)
+        z.mitSmtLine := line(na)
+    if not na(z.mitSmtLbl)
+        label.delete(z.mitSmtLbl)
+        z.mitSmtLbl := label(na)
+    z.mitSmtValid  := false
+    z.mitRefBar    := int(na)
+    z.mitRefP      := float(na)
+    z.mitRefS      := float(na)
+    z.mitPrimBroke := false
+    z.mitPairBroke := false
+
+clearDependentConfirmations(FvgZone z) =>
+    if not na(z.pcSweepLine)
+        line.delete(z.pcSweepLine)
+        z.pcSweepLine := line(na)
+    if not na(z.pcSweepLbl)
+        label.delete(z.pcSweepLbl)
+        z.pcSweepLbl := label(na)
+    if not na(z.liqSweepLine)
+        line.delete(z.liqSweepLine)
+        z.liqSweepLine := line(na)
+    if not na(z.liqSweepLbl)
+        label.delete(z.liqSweepLbl)
+        z.liqSweepLbl := label(na)
+    clearCisdState(z)
+    clearPcCisdState(z)
+    clearBrkState(z)
+
+armBreakerForZone(FvgZone z, int pivotBar, int sweepBar, float pivotPrice) =>
+    clearBrkState(z)
+    if not na(pivotBar) and not na(sweepBar) and not na(pivotPrice) and (bar_index - pivotBar) <= 4000
+        float swingOpp = getSwingExtremeBetween(pivotBar, sweepBar, z.dir == -1)
+        if not na(swingOpp)
+            z.brkArmed := true
+            z.brkBar   := pivotBar
+            if z.dir == -1
+                z.brkTop := pivotPrice
+                z.brkBot := swingOpp
+            else
+                z.brkTop := swingOpp
+                z.brkBot := pivotPrice
+
+clearFvgConfirmations(FvgZone z) =>
+    clearSwingSmtVisuals(z)
+    clearMitSmtVisuals(z)
+    clearDependentConfirmations(z)
+
+cleanupFvgDrawings(FvgZone z, bool keepConfirmations) =>
+    if not na(z.zoneBox)
+        box.delete(z.zoneBox)
+    if not na(z.midLine)
+        line.delete(z.midLine)
+    if not na(z.txtLbl)
+        label.delete(z.txtLbl)
+    if not na(z.swingSmtLine)
+        line.delete(z.swingSmtLine)
+    if not na(z.swingSmtLbl)
+        label.delete(z.swingSmtLbl)
+    if not na(z.mitSmtLine)
+        line.delete(z.mitSmtLine)
+    if not na(z.mitSmtLbl)
+        label.delete(z.mitSmtLbl)
+    if keepConfirmations
+        archiveFvgConfirmations(z)
+    else
+        if not na(z.pcSweepLine)
+            line.delete(z.pcSweepLine)
+        if not na(z.pcSweepLbl)
+            label.delete(z.pcSweepLbl)
+        if not na(z.liqSweepLine)
+            line.delete(z.liqSweepLine)
+        if not na(z.liqSweepLbl)
+            label.delete(z.liqSweepLbl)
+        if not na(z.cisdLine)
+            line.delete(z.cisdLine)
+        if not na(z.cisdLbl)
+            label.delete(z.cisdLbl)
+        if not na(z.pcCisdLine)
+            line.delete(z.pcCisdLine)
+        if not na(z.pcCisdLbl)
+            label.delete(z.pcCisdLbl)
+        if not na(z.brkBox)
+            box.delete(z.brkBox)
+
+createFvg(array<FvgZone> list, int dir, float top, float bot, int startBar, int imbStartBar, int imbEndBar, int c3HtfId, float initExtreme, float c1P, int c1B, float c1SmtHtf, float c1SmtBar, float c2P, int c2B, float c2SmtHtf, float c2SmtBar, float c3P, int c3B, float c3SmtHtf, float c3SmtBar) =>
+    int   safeStart = math.max(startBar, math.max(0, bar_index - 4000))
+    float mid       = (top + bot) / 2.0
+    color bg        = dir == 1 ? i_bullFvgColor : i_bearFvgColor
+    box   b         = box(na)
+    line  m         = line(na)
+    label lb        = label(na)
+    if i_showFvg
+        b := box.new(safeStart, top, bar_index + i_fvgExtendBars, bot, border_color=color.new(bg, 100), bgcolor=bg)
+        if i_showFvgMid
+            m := line.new(safeStart, mid, bar_index + i_fvgExtendBars, mid, color=color.new(#131722, 65), style=line.style_solid, width=1)
+        if i_showFvgText
+            lb := label.new(int(math.round((safeStart + bar_index) / 2.0)), mid, "FVG", style=label.style_none, textcolor=color.new(#131722, 40), size=size.tiny)
+    array.push(list, FvgZone.new(dir, top, bot, mid, safeStart, imbStartBar, imbEndBar, c3HtfId, STATE_ACTIVE, false, int(na), initExtreme, float(na), c1P, c1B, c1SmtHtf, c1SmtBar, c2P, c2B, c2SmtHtf, c2SmtBar, c3P, c3B, c3SmtHtf, c3SmtBar, float(na), float(na), int(na), float(na), float(na), false, 99, int(na), float(na), float(na), false, false, int(na), false, int(na), float(na), float(na), false, false, int(na), int(na), float(na), false, false, false, float(na), int(na), float(na), false, false, float(na), int(na), float(na), false, false, float(na), float(na), int(na), b, m, lb, line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), box(na)))
+    if array.size(list) > i_maxFvgPerDir
+        cleanupFvgDrawings(array.shift(list), true)
+
+primTookRef(int dir, float pVal, float pRef) =>
+    not na(pVal) and not na(pRef) and (dir == -1 ? pVal > pRef : pVal < pRef)
+
+pairTookRef(int dir, float sVal, float sRef, bool inv) =>
+    not na(sVal) and not na(sRef) and (dir == -1 ? (inv ? sVal < sRef : sVal > sRef) : (inv ? sVal > sRef : sVal < sRef))
+
+isStrictSmtDiv(int dir, float pCurr, float pRef, float sCurr, float sRef, bool inv) =>
+    bool pTook = primTookRef(dir, pCurr, pRef)
+    bool sTook = pairTookRef(dir, sCurr, sRef, inv)
+    pTook != sTook
+
+mergeSmtExtreme(int dir, float a, float b, bool inv) =>
+    float res = na(a) ? b : na(b) ? a : (dir == -1 ? (inv ? math.min(a, b) : math.max(a, b)) : (inv ? math.max(a, b) : math.min(a, b)))
+    res
+
+checkImbCandleSmt(int dir, float currHtfP, float currHtfS, float tapP, float tapSBar, float refP, int refBar, float refSHtf, float refSBar, int invRefBar, int endBar, bool inv) =>
+    bool  matched = false
+    float usedS   = float(na)
+    bool  pBroke  = false
+    bool  sBroke  = false
+    if not na(refBar) and not na(refP) and (bar_index - refBar) <= 4000 and refBar < endBar and refBar != invRefBar
+        if not na(refSHtf) and isStrictSmtDiv(dir, currHtfP, refP, currHtfS, refSHtf, inv)
+            matched := true
+            usedS   := refSHtf
+            pBroke  := primTookRef(dir, currHtfP, refP)
+            sBroke  := pairTookRef(dir, currHtfS, refSHtf, inv)
+        else if not na(refSBar) and not na(tapSBar) and isStrictSmtDiv(dir, tapP, refP, tapSBar, refSBar, inv)
+            matched := true
+            usedS   := refSBar
+            pBroke  := primTookRef(dir, tapP, refP)
+            sBroke  := pairTookRef(dir, tapSBar, refSBar, inv)
+        else if not na(refSBar) and not na(currHtfS) and isStrictSmtDiv(dir, currHtfP, refP, currHtfS, refSBar, inv)
+            matched := true
+            usedS   := refSBar
+            pBroke  := primTookRef(dir, currHtfP, refP)
+            sBroke  := pairTookRef(dir, currHtfS, refSBar, inv)
+    [matched, usedS, pBroke, sBroke]
+
+var bool prevHtfHighSwept = false
+var bool prevHtfLowSwept  = false
+float justClosedHtfClose  = float(na)
+
+if isNewHtfBar or array.size(htfCandles) == 0
+    htfCandleId      += 1
+    prevHtfHighSwept := false
+    prevHtfLowSwept  := false
+    if array.size(htfCandles) > 0
+        justClosedHtfClose := array.last(htfCandles).c
+    array.push(htfCandles, HtfCandle.new(htfCandleId, open, high, low, close, bar_index, bar_index, bar_index, bar_index, smtValForHigh, smtValForLow, smtH, smtL))
+    if array.size(htfCandles) > 50
+        array.shift(htfCandles)
+    int nHtf = array.size(htfCandles)
+    if nHtf >= 4
+        HtfCandle c1 = array.get(htfCandles, nHtf - 4)
+        HtfCandle c2 = array.get(htfCandles, nHtf - 3)
+        HtfCandle c3 = array.get(htfCandles, nHtf - 2)
+        // Update confirmed 3-candle HTF structural swing high & swing low
+        if c2.h >= c1.h and c2.h > c3.h
+            lastHtfSwgHigh    := c2.h
+            lastHtfSwgHighBar := c2.highBar
+        if c2.l <= c1.l and c2.l < c3.l
+            lastHtfSwgLow    := c2.l
+            lastHtfSwgLowBar := c2.lowBar
+        if c3.l > c1.h
+            float initHigh = math.max(c3.h, high)
+            float c1SmtHtf = smtIsInverse ? c1.smtH : c1.smtL
+            float c2SmtHtf = smtIsInverse ? c2.smtH : c2.smtL
+            float c3SmtHtf = smtIsInverse ? c3.smtH : c3.smtL
+            createFvg(bullFvgs, 1, c3.l, c1.h, c2.startBar, c1.startBar, c3.endBar, c3.id, initHigh, c1.l, c1.lowBar, c1SmtHtf, c1.smtAtLow, c2.l, c2.lowBar, c2SmtHtf, c2.smtAtLow, c3.l, c3.lowBar, c3SmtHtf, c3.smtAtLow)
+        if c3.h < c1.l
+            float initLow  = math.min(c3.l, low)
+            float c1SmtHtf = smtIsInverse ? c1.smtL : c1.smtH
+            float c2SmtHtf = smtIsInverse ? c2.smtL : c2.smtH
+            float c3SmtHtf = smtIsInverse ? c3.smtL : c3.smtH
+            createFvg(bearFvgs, -1, c1.l, c3.h, c2.startBar, c1.startBar, c3.endBar, c3.id, initLow, c1.h, c1.highBar, c1SmtHtf, c1.smtAtHigh, c2.h, c2.highBar, c2SmtHtf, c2.smtAtHigh, c3.h, c3.highBar, c3SmtHtf, c3.smtAtHigh)
+else
+    HtfCandle curr = array.last(htfCandles)
+    if high > curr.h
+        curr.h         := high
+        curr.highBar   := bar_index
+        curr.smtAtHigh := smtValForHigh
+    if low < curr.l
+        curr.l        := low
+        curr.lowBar   := bar_index
+        curr.smtAtLow := smtValForLow
+    if not na(smtH)
+        curr.smtH := na(curr.smtH) ? smtH : math.max(curr.smtH, smtH)
+    if not na(smtL)
+        curr.smtL := na(curr.smtL) ? smtL : math.min(curr.smtL, smtL)
+    curr.c      := close
+    curr.endBar := bar_index
+
+if barstate.isconfirmed
+    bool isInsideBar = not na(prevHigh1) and high <= prevHigh1 and low >= prevLow1
+
+    if candSwgHighActive
+        if high > candSwgHigh
+            candSwgHighActive := false
+        else if low < candSwgHighLow
+            array.push(ltfBslList, LiqPoint.new(1, candSwgHigh, candSwgHighBar, candSwgHighSmt, false))
+            if array.size(ltfBslList) > 60
+                array.shift(ltfBslList)
+            candSwgHighActive := false
+
+    if candSwgLowActive
+        if low < candSwgLow
+            candSwgLowActive := false
+        else if high > candSwgLowHigh
+            array.push(ltfSslList, LiqPoint.new(-1, candSwgLow, candSwgLowBar, candSwgLowSmt, false))
+            if array.size(ltfSslList) > 60
+                array.shift(ltfSslList)
+            candSwgLowActive := false
+
+    if not isInsideBar
+        if not na(leftMaxH) and high >= leftMaxH
+            candSwgHighActive := true
+            candSwgHigh       := high
+            candSwgHighLow    := low
+            candSwgHighBar    := bar_index
+            candSwgHighSmt    := smtValForHigh
+        if not na(leftMinL) and low <= leftMinL
+            candSwgLowActive := true
+            candSwgLow       := low
+            candSwgLowHigh   := high
+            candSwgLowBar    := bar_index
+            candSwgLowSmt    := smtValForLow
+
+    int li = array.size(ltfBslList) - 1
+    while li >= 0
+        LiqPoint lp = array.get(ltfBslList, li)
+        if not lp.taken and high > lp.price
+            lp.taken := true
+            if not bslSweptNow
+                bslSweptNow   := true
+                bslSweptBar   := lp.barIdx
+                bslSweptPrice := lp.price
+        li -= 1
+
+    int lj = array.size(ltfSslList) - 1
+    while lj >= 0
+        LiqPoint lp = array.get(ltfSslList, lj)
+        if not lp.taken and low < lp.price
+            lp.taken := true
+            if not sslSweptNow
+                sslSweptNow   := true
+                sslSweptBar   := lp.barIdx
+                sslSweptPrice := lp.price
+        lj -= 1
+
+    if bslSweptNow and (na(lastBslSweptBar) or bslSweptBar > lastBslSweptBar)
+        lastBslSweptBar    := bslSweptBar
+        lastBslSweptPrice  := bslSweptPrice
+        lastBslSweptByBar  := bar_index
+        lastBslSweptByOpen := open
+        lastBslSweptByExt  := high
+        lastBslSweptHtfId  := htfCandleId
+    if sslSweptNow and (na(lastSslSweptBar) or sslSweptBar > lastSslSweptBar)
+        lastSslSweptBar    := sslSweptBar
+        lastSslSweptPrice  := sslSweptPrice
+        lastSslSweptByBar  := bar_index
+        lastSslSweptByOpen := open
+        lastSslSweptByExt  := low
+        lastSslSweptHtfId  := htfCandleId
+
+bool  pchSweptNow   = false
+int   pchSweptBar   = int(na)
+float pchSweptPrice = float(na)
+bool  pclSweptNow   = false
+int   pclSweptBar   = int(na)
+float pclSweptPrice = float(na)
+
+if barstate.isconfirmed and array.size(htfCandles) >= 2
+    HtfCandle prevHtf = array.get(htfCandles, array.size(htfCandles) - 2)
+    if not prevHtfHighSwept and high > prevHtf.h
+        prevHtfHighSwept   := true
+        pchSweptNow        := true
+        pchSweptBar        := prevHtf.highBar
+        pchSweptPrice      := prevHtf.h
+        lastPchSweptBar    := prevHtf.highBar
+        lastPchSweptPrice  := prevHtf.h
+        lastPchSweptByBar  := bar_index
+        lastPchSweptByOpen := open
+        lastPchSweptByExt  := high
+        lastPchSweptHtfId  := htfCandleId
+    if not prevHtfLowSwept and low < prevHtf.l
+        prevHtfLowSwept    := true
+        pclSweptNow        := true
+        pclSweptBar        := prevHtf.lowBar
+        pclSweptPrice      := prevHtf.l
+        lastPclSweptBar    := prevHtf.lowBar
+        lastPclSweptPrice  := prevHtf.l
+        lastPclSweptByBar  := bar_index
+        lastPclSweptByOpen := open
+        lastPclSweptByExt  := low
+        lastPclSweptHtfId  := htfCandleId
+
+isInvalidated(FvgZone z) =>
+    bool htfCloseBreak = not na(justClosedHtfClose) and (z.dir == 1 ? justClosedHtfClose < z.bot : justClosedHtfClose > z.top)
+    bool ltfCloseBreak = z.dir == 1 ? close < z.bot : close > z.top
+    bool wickBreak     = z.dir == 1 ? low < z.bot   : high > z.top
+    // HTF Market Structure Shift (MSS) against an untouched FVG invalidates it as a key level
+    bool htfMssBreak = false
+    if z.state == STATE_ACTIVE and not na(justClosedHtfClose)
+        if z.dir == 1 and not na(lastHtfSwgLow) and not na(lastHtfSwgLowBar) and lastHtfSwgLowBar > z.startBar and lastHtfSwgLow > z.top and justClosedHtfClose < lastHtfSwgLow
+            htfMssBreak := true
+        else if z.dir == -1 and not na(lastHtfSwgHigh) and not na(lastHtfSwgHighBar) and lastHtfSwgHighBar > z.startBar and lastHtfSwgHigh < z.bot and justClosedHtfClose > lastHtfSwgHigh
+            htfMssBreak := true
+    bool baseInv = switch i_invRule
+        "HTF Candle Close" => htfCloseBreak
+        "LTF Candle Close" => ltfCloseBreak
+        "Wick Through"     => wickBreak
+        "Full Traversal"   => z.touchedNear and htfCloseBreak
+        => htfCloseBreak
+    baseInv or htfMssBreak
+
+updateFvgList(array<FvgZone> list) =>
+    int nHtf = array.size(htfCandles)
+    int completedCutBar = int(na)
+    int i = array.size(list) - 1
+    while i >= 0
+        FvgZone z = array.get(list, i)
+        bool removeNow = false
+        bool tapped = z.dir == 1 ? low <= z.top : high >= z.bot
+        if tapped
+            z.touchedNear := true
+
+        if z.state == STATE_ACTIVE
+            if z.dir == 1
+                z.rangeExtreme := math.max(z.rangeExtreme, high)
+            else
+                z.rangeExtreme := math.min(z.rangeExtreme, low)
+
+        bool fvgApproach = z.state == STATE_MITIGATED or (z.dir == 1 ? low <= z.top + atrBuf : high >= z.bot - atrBuf)
+
+        if barstate.isconfirmed
+            bool erlHit = z.state == STATE_MITIGATED and not na(z.erlTarget) and (z.dir == 1 ? high > z.erlTarget : low < z.erlTarget)
+            if isInvalidated(z)
+                z.state := STATE_INVALIDATED
+                cleanupFvgDrawings(z, false)
+                removeNow := true
+            else if erlHit
+                z.state := STATE_COMPLETED
+                completedCutBar := na(completedCutBar) ? z.startBar : math.max(completedCutBar, z.startBar)
+                cleanupFvgDrawings(z, true)
+                removeNow := true
+            else
+                bool justTapped = z.state == STATE_ACTIVE and tapped
+                if justTapped
+                    z.state     := STATE_MITIGATED
+                    z.tappedBar := bar_index
+                    z.erlTarget := z.rangeExtreme
+                    if not na(z.zoneBox)
+                        box.set_bgcolor(z.zoneBox, i_mitFvgColor)
+
+                // Dynamic SMT Invalidation Check on every subsequent bar
+                bool smtInvalidatedNow = false
+                float currBarP = z.dir == -1 ? high : low
+                float currBarS = z.dir == -1 ? smtValForHigh : smtValForLow
+                float prevBarS = z.dir == -1 ? prevSmtValH   : prevSmtValL
+
+                if z.swingSmtValid
+                    if primTookRef(z.dir, currBarP, z.swgRefP)
+                        z.swgPrimBroke := true
+                    if pairTookRef(z.dir, currBarS, z.swgRefS, smtIsInverse)
+                        z.swgPairBroke := true
+                    if z.swgPrimBroke and z.swgPairBroke
+                        z.swgInvRefBar := z.swgRefBar
+                        clearSwingSmtVisuals(z)
+                        smtInvalidatedNow := true
+
+                if z.mitSmtValid
+                    if primTookRef(z.dir, currBarP, z.mitRefP)
+                        z.mitPrimBroke := true
+                    if pairTookRef(z.dir, currBarS, z.mitRefS, smtIsInverse)
+                        z.mitPairBroke := true
+                    if z.mitPrimBroke and z.mitPairBroke
+                        z.mitInvRefBar := z.mitRefBar
+                        clearMitSmtVisuals(z)
+                        smtInvalidatedNow := true
+
+                if smtInvalidatedNow and not z.swingSmtValid and not z.mitSmtValid
+                    clearDependentConfirmations(z)
+
+                if fvgApproach and nHtf >= 1
+                    HtfCandle currHtf = array.get(htfCandles, nHtf - 1)
+                    float currHtfP    = z.dir == -1 ? currHtf.h : currHtf.l
+                    float currHtfS    = z.dir == -1 ? (smtIsInverse ? currHtf.smtL : currHtf.smtH) : (smtIsInverse ? currHtf.smtH : currHtf.smtL)
+                    int   currHtfBar  = z.dir == -1 ? currHtf.highBar : currHtf.lowBar
+
+                    bool isNewTapPeak = na(z.tapPeakPrice) or (z.dir == -1 ? high > z.tapPeakPrice : low < z.tapPeakPrice)
+                    if isNewTapPeak
+                        z.tapPeakPrice  := z.dir == -1 ? high : low
+                        z.tapPeakBar    := bar_index
+                        z.tapPeakSmt    := currHtfS
+                        // Capture +/- 1 bar LTF SMT offset (previous bar + current bar) right at the tap peak
+                        z.tapPeakSmtBar := mergeSmtExtreme(z.dir, currBarS, prevBarS, smtIsInverse)
+                    else
+                        z.tapPeakSmt := currHtfS
+                        // Also include 1 bar after tapPeakBar in case correlated pair peaks 1 LTF bar later
+                        if not na(z.tapPeakBar) and bar_index <= z.tapPeakBar + 1 and not na(currBarS)
+                            z.tapPeakSmtBar := mergeSmtExtreme(z.dir, z.tapPeakSmtBar, currBarS, smtIsInverse)
+
+                    if not na(z.confHtfId) and htfCandleId > z.confHtfId
+                        bool sweptPrev = z.dir == -1 ? (high > z.confExtreme) : (low < z.confExtreme)
+                        if sweptPrev
+                            z.prevConfSwept := true
+
+                    // ------------------------------------------------------------------
+                    // 1) SWING SMT (Imbalance Leg C2..C4 & LTF Swings -> FVG Tap Peak)
+                    //    Any SMT formed between imbalance-leg candles/swings and the
+                    //    FVG-tapping swing is strictly classified as Swing SMT.
+                    // ------------------------------------------------------------------
+                    bool  trigSwingSmt = false
+                    int   candSwgPrio  = 99
+                    int   candSwgBar   = int(na)
+                    float candSwgP     = float(na)
+                    float candSwgS     = float(na)
+                    bool  candSwgPB    = false
+                    bool  candSwgSB    = false
+                    int   swgEndBar    = z.tapPeakBar
+                    float swgEndPrice  = z.tapPeakPrice
+
+                    if z.state == STATE_MITIGATED and not na(smtH) and i_showSmt and i_showSwingSmt and not na(z.tapPeakPrice)
+                        bool isStrictNewExt = na(z.bestTapExtreme) or (z.dir == -1 ? z.tapPeakPrice > z.bestTapExtreme : z.tapPeakPrice < z.bestTapExtreme)
+
+                        // Priority 1: Displacement candle C2 (chart C3) — allowed on new extreme or priority upgrade
+                        if isStrictNewExt or z.swgPriority > 1
+                            [m2, s2, pb2, sb2] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC2Price, z.fvgC2Bar, z.fvgC2SmtHtf, z.fvgC2SmtBar, z.swgInvRefBar, swgEndBar, smtIsInverse)
+                            if m2
+                                trigSwingSmt := true
+                                candSwgPrio  := 1
+                                candSwgBar   := z.fvgC2Bar
+                                candSwgP     := z.fvgC2Price
+                                candSwgS     := s2
+                                candSwgPB    := pb2
+                                candSwgSB    := sb2
+
+                        // Priority 2: First FVG candle C1 (chart C2)
+                        if not trigSwingSmt and (isStrictNewExt or z.swgPriority > 2)
+                            [m1, s1, pb1, sb1] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC1Price, z.fvgC1Bar, z.fvgC1SmtHtf, z.fvgC1SmtBar, z.swgInvRefBar, swgEndBar, smtIsInverse)
+                            if m1
+                                trigSwingSmt := true
+                                candSwgPrio  := 2
+                                candSwgBar   := z.fvgC1Bar
+                                candSwgP     := z.fvgC1Price
+                                candSwgS     := s1
+                                candSwgPB    := pb1
+                                candSwgSB    := sb1
+
+                        // Priority 3: Third FVG candle C3 (chart C4)
+                        if not trigSwingSmt and (isStrictNewExt or z.swgPriority > 3)
+                            [m3, s3, pb3, sb3] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC3Price, z.fvgC3Bar, z.fvgC3SmtHtf, z.fvgC3SmtBar, z.swgInvRefBar, swgEndBar, smtIsInverse)
+                            if m3
+                                trigSwingSmt := true
+                                candSwgPrio  := 3
+                                candSwgBar   := z.fvgC3Bar
+                                candSwgP     := z.fvgC3Price
+                                candSwgS     := s3
+                                candSwgPB    := pb3
+                                candSwgSB    := sb3
+
+                        // Priority 4: Confirmed LTF structural swing inside the imbalance leg (C2..C4)
+                        if not trigSwingSmt and isStrictNewExt
+                            array<LiqPoint> imbSwgPool = z.dir == -1 ? ltfBslList : ltfSslList
+                            int sIdx = array.size(imbSwgPool) - 1
+                            while sIdx >= 0 and not trigSwingSmt
+                                LiqPoint lp = array.get(imbSwgPool, sIdx)
+                                if lp.barIdx >= z.imbStartBar and lp.barIdx <= z.imbEndBar and lp.barIdx < swgEndBar and (bar_index - lp.barIdx) <= 4000 and lp.barIdx != z.swgInvRefBar and not na(lp.smtVal)
+                                    if not na(z.tapPeakSmtBar) and isStrictSmtDiv(z.dir, z.tapPeakPrice, lp.price, z.tapPeakSmtBar, lp.smtVal, smtIsInverse)
+                                        trigSwingSmt := true
+                                        candSwgPrio  := 4
+                                        candSwgBar   := lp.barIdx
+                                        candSwgP     := lp.price
+                                        candSwgS     := lp.smtVal
+                                        candSwgPB    := primTookRef(z.dir, z.tapPeakPrice, lp.price)
+                                        candSwgSB    := pairTookRef(z.dir, z.tapPeakSmtBar, lp.smtVal, smtIsInverse)
+                                    else if not na(currHtfS) and isStrictSmtDiv(z.dir, currHtfP, lp.price, currHtfS, lp.smtVal, smtIsInverse)
+                                        trigSwingSmt := true
+                                        candSwgPrio  := 4
+                                        candSwgBar   := lp.barIdx
+                                        candSwgP     := lp.price
+                                        candSwgS     := lp.smtVal
+                                        candSwgPB    := primTookRef(z.dir, currHtfP, lp.price)
+                                        candSwgSB    := pairTookRef(z.dir, currHtfS, lp.smtVal, smtIsInverse)
+                                sIdx -= 1
+
+                    // ------------------------------------------------------------------
+                    // 2) HTF MITIGATION SMT (STRICTLY BETWEEN FVG-TAPPING HTF CANDLES ONLY)
+                    //    Only post-imbalance-leg candles (id > fvgC3HtfId, e.g., C5->C6/C7/C8)
+                    //    that have BOTH tapped into the FVG, and only when no Swing SMT exists.
+                    // ------------------------------------------------------------------
+                    bool  trigMitSmt = false
+                    int   candMitBar = int(na)
+                    float candMitP   = float(na)
+                    float candMitS   = float(na)
+                    bool  currTappedFvg = z.dir == 1 ? currHtf.l <= z.top : currHtf.h >= z.bot
+
+                    if z.state == STATE_MITIGATED and currTappedFvg and not z.swingSmtValid and not trigSwingSmt and not na(smtH) and i_showSmt and i_showMitSmt and nHtf >= 2
+                        int mIdx = nHtf - 2
+                        while mIdx >= 0 and not trigMitSmt
+                            HtfCandle prevC = array.get(htfCandles, mIdx)
+                            if prevC.id <= z.fvgC3HtfId
+                                break
+                            bool prevTappedFvg = z.dir == 1 ? prevC.l <= z.top : prevC.h >= z.bot
+                            if prevTappedFvg
+                                int   pBar = z.dir == -1 ? prevC.highBar : prevC.lowBar
+                                float pP   = z.dir == -1 ? prevC.h       : prevC.l
+                                float pS   = z.dir == -1 ? (smtIsInverse ? prevC.smtL : prevC.smtH) : (smtIsInverse ? prevC.smtH : prevC.smtL)
+                                if (bar_index - pBar) <= 4000 and pBar < currHtfBar and pBar != z.mitInvRefBar
+                                    if isStrictSmtDiv(z.dir, currHtfP, pP, currHtfS, pS, smtIsInverse)
+                                        if not z.mitSmtValid or z.mitRefBar != pBar or (z.dir == -1 ? currHtfP > z.mitRefP : currHtfP < z.mitRefP)
+                                            trigMitSmt := true
+                                            candMitBar := pBar
+                                            candMitP   := pP
+                                            candMitS   := pS
+                            mIdx -= 1
+
+                    if z.prevConfSwept and (trigSwingSmt or trigMitSmt)
+                        clearFvgConfirmations(z)
+                        z.confHtfId     := htfCandleId
+                        z.confExtreme   := z.dir == -1 ? high : low
+                        z.prevConfSwept := false
+
+                    // Update & plot Swing SMT (visible on LTF only; removes any fallback Mitigation SMT)
+                    if trigSwingSmt and not na(candSwgBar) and not na(swgEndBar)
+                        if z.mitSmtValid
+                            clearMitSmtVisuals(z)
+                        z.swingSmtValid  := true
+                        z.swgPriority    := candSwgPrio
+                        z.swgRefBar      := candSwgBar
+                        z.swgRefP        := candSwgP
+                        z.swgRefS        := candSwgS
+                        z.swgPrimBroke   := candSwgPB
+                        z.swgPairBroke   := candSwgSB
+                        z.bestTapExtreme := swgEndPrice
+                        if not na(z.swingSmtLine)
+                            line.delete(z.swingSmtLine)
+                            z.swingSmtLine := line(na)
+                        if not na(z.swingSmtLbl)
+                            label.delete(z.swingSmtLbl)
+                            z.swingSmtLbl := label(na)
+                        if showSmtOnTf
+                            z.swingSmtLine := line.new(candSwgBar, candSwgP, swgEndBar, swgEndPrice, color=i_smtColor, style=line.style_dashed, width=1)
+                            z.swingSmtLbl  := label.new(int(math.round((candSwgBar + swgEndBar) / 2.0)), (candSwgP + swgEndPrice) / 2.0, i_showSmtText ? "DIV\n" + smtShortName : "DIV", style=label.style_none, textcolor=i_smtColor, size=size.tiny)
+
+                    // Update & plot HTF Mitigation SMT (visible on LTF only, and ONLY when no Swing SMT)
+                    if trigMitSmt and not z.swingSmtValid and not na(candMitBar)
+                        z.mitSmtValid  := true
+                        z.mitRefBar    := candMitBar
+                        z.mitRefP      := candMitP
+                        z.mitRefS      := candMitS
+                        z.mitPrimBroke := primTookRef(z.dir, currHtfP, candMitP)
+                        z.mitPairBroke := pairTookRef(z.dir, currHtfS, candMitS, smtIsInverse)
+                        if not na(z.mitSmtLine)
+                            line.delete(z.mitSmtLine)
+                            z.mitSmtLine := line(na)
+                        if not na(z.mitSmtLbl)
+                            label.delete(z.mitSmtLbl)
+                            z.mitSmtLbl := label(na)
+                        if showSmtOnTf
+                            z.mitSmtLine := line.new(candMitBar, candMitP, currHtfBar, currHtfP, color=i_smtColor, style=line.style_dashed, width=1)
+                            z.mitSmtLbl  := label.new(int(math.round((candMitBar + currHtfBar) / 2.0)), (candMitP + currHtfP) / 2.0, i_showSmtText ? "Mit SMT\n" + smtShortName : "Mit SMT", style=label.style_none, textcolor=i_smtColor, size=size.tiny)
+
+                    // ------------------------------------------------------------------
+                    // 3) CENTRALIZED CONFIRMATION ELIGIBILITY GATE:
+                    //    FVG Approach AND (Valid Swing SMT OR Valid HTF Mitigation SMT)
+                    // ------------------------------------------------------------------
+                    bool smtValidForFvg = i_showSmt and ((i_showSwingSmt and z.swingSmtValid) or (i_showMitSmt and z.mitSmtValid))
+                    bool confEligible   = fvgApproach and smtValidForFvg
+
+                    if confEligible
+                        bool useRecentBsl   = z.dir == -1 and not na(lastBslSweptBar) and lastBslSweptHtfId == htfCandleId and (not bslSweptNow or lastBslSweptBar > bslSweptBar)
+                        bool useRecentSsl   = z.dir == 1  and not na(lastSslSweptBar) and lastSslSweptHtfId == htfCandleId and (not sslSweptNow or lastSslSweptBar > sslSweptBar)
+                        bool delayedLiqTrig = na(z.liqSweepLine) and (z.dir == -1 ? useRecentBsl : useRecentSsl)
+
+                        bool useRecentPch   = z.dir == -1 and not na(lastPchSweptBar) and lastPchSweptHtfId == htfCandleId and not pchSweptNow
+                        bool useRecentPcl   = z.dir == 1  and not na(lastPclSweptBar) and lastPclSweptHtfId == htfCandleId and not pclSweptNow
+                        bool delayedPcTrig  = na(z.pcSweepLine) and (z.dir == -1 ? useRecentPch : useRecentPcl)
+
+                        bool trigLiq = isAlignedTf and ((z.dir == -1 ? bslSweptNow : sslSweptNow) or delayedLiqTrig)
+                        bool trigPc  = isAlignedTf and ((z.dir == -1 ? pchSweptNow : pclSweptNow) or delayedPcTrig)
+
+                        bool anyConfNow = trigLiq or trigPc or trigSwingSmt or trigMitSmt
+                        if anyConfNow
+                            if na(z.confHtfId)
+                                z.confHtfId   := htfCandleId
+                                z.confExtreme := z.dir == -1 ? math.max(high, nz(z.tapPeakPrice, high)) : math.min(low, nz(z.tapPeakPrice, low))
+                            else if z.confHtfId == htfCandleId
+                                z.confExtreme := z.dir == -1 ? math.max(z.confExtreme, high) : math.min(z.confExtreme, low)
+
+                        int   selLiqBar   = z.dir == -1 ? (useRecentBsl ? lastBslSweptBar    : bslSweptBar)   : (useRecentSsl ? lastSslSweptBar    : sslSweptBar)
+                        float selLiqPrice = z.dir == -1 ? (useRecentBsl ? lastBslSweptPrice  : bslSweptPrice) : (useRecentSsl ? lastSslSweptPrice  : sslSweptPrice)
+                        int   selLiqEnd   = z.dir == -1 ? (useRecentBsl ? lastBslSweptByBar  : bar_index)     : (useRecentSsl ? lastSslSweptByBar  : bar_index)
+                        float selLiqOpen  = z.dir == -1 ? (useRecentBsl ? lastBslSweptByOpen : open)          : (useRecentSsl ? lastSslSweptByOpen : open)
+                        float selLiqExt   = z.dir == -1 ? (useRecentBsl ? lastBslSweptByExt  : high)          : (useRecentSsl ? lastSslSweptByExt  : low)
+
+                        int   selPcBar    = z.dir == -1 ? (useRecentPch ? lastPchSweptBar    : pchSweptBar)   : (useRecentPcl ? lastPclSweptBar    : pclSweptBar)
+                        float selPcPrice  = z.dir == -1 ? (useRecentPch ? lastPchSweptPrice  : pchSweptPrice) : (useRecentPcl ? lastPclSweptPrice  : pclSweptPrice)
+                        int   selPcEnd    = z.dir == -1 ? (useRecentPch ? lastPchSweptByBar  : bar_index)     : (useRecentPcl ? lastPclSweptByBar  : bar_index)
+                        float selPcOpen   = z.dir == -1 ? (useRecentPch ? lastPchSweptByOpen : open)          : (useRecentPcl ? lastPclSweptByOpen : open)
+                        float selPcExt    = z.dir == -1 ? (useRecentPch ? lastPchSweptByExt  : high)          : (useRecentPcl ? lastPclSweptByExt  : low)
+
+                        bool sameSwingOverlap = trigLiq and trigPc and not na(selLiqBar) and not na(selPcBar) and selLiqBar == selPcBar
+
+                        if trigLiq
+                            if not sameSwingOverlap and not na(z.pcSweepCandleBar) and z.pcSweepCandleBar < selLiqEnd
+                                bool sweptOldPc = selLiqBar == z.pcSweepCandleBar or (not na(z.pcSweepCandleExt) and (z.dir == -1 ? selLiqExt > z.pcSweepCandleExt : selLiqExt < z.pcSweepCandleExt))
+                                if sweptOldPc
+                                    clearPcCisdState(z)
+
+                            clearCisdState(z)
+                            z.cisdArmed          := true
+                            z.liqSweepCandleOpen := selLiqOpen
+                            z.liqSweepCandleBar  := selLiqEnd
+                            z.liqSweepCandleExt  := selLiqExt
+
+                            armBreakerForZone(z, selLiqBar, selLiqEnd, selLiqPrice)
+
+                            if i_showSwgSweep
+                                string xTxt = sameSwingOverlap ? (z.dir == -1 ? "X / X (PCH)" : "X / X (PCL)") : "X"
+                                color  xCol = z.dir == -1 ? color.new(#e63946, 0) : color.new(#2196f3, 0)
+                                color  lCol = z.dir == -1 ? color.new(#e63946, 25) : color.new(#2196f3, 25)
+                                [nl, nlb] = replaceSweepMarker(z.liqSweepLine, z.liqSweepLbl, selLiqBar, selLiqEnd, selLiqPrice, lCol, xCol, xTxt)
+                                z.liqSweepLine := nl
+                                z.liqSweepLbl  := nlb
+
+                        if trigPc
+                            if not sameSwingOverlap and not na(z.liqSweepCandleBar) and z.liqSweepCandleBar < selPcEnd and not na(z.liqSweepCandleExt)
+                                bool sweptOldLiq = z.dir == -1 ? selPcExt > z.liqSweepCandleExt : selPcExt < z.liqSweepCandleExt
+                                if sweptOldLiq
+                                    clearCisdState(z)
+
+                            clearPcCisdState(z)
+                            if not sameSwingOverlap
+                                z.pcCisdArmed       := true
+                                z.pcSweepCandleOpen := selPcOpen
+                                z.pcSweepCandleBar  := selPcEnd
+                                z.pcSweepCandleExt  := selPcExt
+
+                            if not trigLiq or sameSwingOverlap
+                                if not z.brkArmed and not z.brkConfirmed
+                                    armBreakerForZone(z, selPcBar, selPcEnd, selPcPrice)
+
+                            if i_showPcSweep and not sameSwingOverlap
+                                if z.dir == -1
+                                    [pl, plb] = replaceSweepMarker(z.pcSweepLine, z.pcSweepLbl, selPcBar, selPcEnd, selPcPrice, color.new(#f4a261, 10), color.new(#e63946, 0), "X (PCH)")
+                                    z.pcSweepLine := pl
+                                    z.pcSweepLbl  := plb
+                                else
+                                    [pl, plb] = replaceSweepMarker(z.pcSweepLine, z.pcSweepLbl, selPcBar, selPcEnd, selPcPrice, color.new(#2196f3, 10), color.new(#2196f3, 0), "X (PCL)")
+                                    z.pcSweepLine := pl
+                                    z.pcSweepLbl  := plb
+
+                        if i_showBrk and z.brkArmed and not z.brkConfirmed and not na(z.brkBar) and (bar_index - z.brkBar) <= 4000
+                            bool brkBroken = z.dir == -1 ? (close < z.brkBot) : (close > z.brkTop)
+                            if brkBroken
+                                z.brkConfirmed := true
+                                z.brkArmed     := false
+                                if not na(z.brkBox)
+                                    box.delete(z.brkBox)
+                                int brkRight = bar_index + i_fvgExtendBars
+                                z.brkBox := box.new(z.brkBar, z.brkTop, brkRight, z.brkBot, border_color=i_brkBorderCol, border_width=1, bgcolor=i_brkColor, text=i_showBrkText ? "BRK" : "", text_color=color.new(#131722, 20), text_size=size.tiny, text_halign=text.align_center, text_valign=text.align_center)
+
+        // CISD & PC CISD strictly gated by FVG Approach AND Valid (Non-Invalidated) SMT
+        bool smtGateLive = i_showSmt and ((i_showSwingSmt and z.swingSmtValid) or (i_showMitSmt and z.mitSmtValid))
+        if not removeNow and fvgApproach and smtGateLive
+            if i_showCisd and z.cisdArmed and not z.cisdConfirmed and not na(z.liqSweepCandleOpen) and (bar_index - z.liqSweepCandleBar) <= 4000
+                bool cisdCrossed = bar_index > z.liqSweepCandleBar and (z.dir == -1 ? (low < z.liqSweepCandleOpen) : (high > z.liqSweepCandleOpen))
+                bool cisdClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.liqSweepCandleOpen) : (close > z.liqSweepCandleOpen))
+                if cisdCrossed or cisdClosed
+                    int cX2 = math.max(bar_index + 8, z.liqSweepCandleBar + 8)
+                    if na(z.cisdLine)
+                        z.cisdLine := line.new(z.liqSweepCandleBar, z.liqSweepCandleOpen, cX2, z.liqSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
+                    else
+                        line.set_x2(z.cisdLine, cX2)
+                    if i_showCisdText
+                        if na(z.cisdLbl)
+                            z.cisdLbl := label.new(cX2 + 1, z.liqSweepCandleOpen, "CISD", style=label.style_label_left, color=color.new(color.white, 100), textcolor=i_cisdColor, size=size.tiny, yloc=yloc.price, textalign=text.align_left)
+                        else
+                            label.set_x(z.cisdLbl, cX2 + 1)
+                if cisdClosed
+                    z.cisdConfirmed := true
+                    z.cisdArmed     := false
+
+            if i_showPcCisd and z.pcCisdArmed and not z.pcCisdConfirmed and not na(z.pcSweepCandleOpen) and (bar_index - z.pcSweepCandleBar) <= 4000
+                bool pcCrossed = bar_index > z.pcSweepCandleBar and (z.dir == -1 ? (low < z.pcSweepCandleOpen) : (high > z.pcSweepCandleOpen))
+                bool pcClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.pcSweepCandleOpen) : (close > z.pcSweepCandleOpen))
+                if pcCrossed or pcClosed
+                    int pcX2 = math.max(bar_index + 8, z.pcSweepCandleBar + 8)
+                    if na(z.pcCisdLine)
+                        z.pcCisdLine := line.new(z.pcSweepCandleBar, z.pcSweepCandleOpen, pcX2, z.pcSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
+                    else
+                        line.set_x2(z.pcCisdLine, pcX2)
+                    if i_showCisdText
+                        string pcTxt = z.dir == -1 ? "CISD (pch)" : "CISD (pcl)"
+                        if na(z.pcCisdLbl)
+                            z.pcCisdLbl := label.new(pcX2 + 1, z.pcSweepCandleOpen, pcTxt, style=label.style_label_left, color=color.new(color.white, 100), textcolor=i_cisdColor, size=size.tiny, yloc=yloc.price, textalign=text.align_left)
+                        else
+                            label.set_x(z.pcCisdLbl, pcX2 + 1)
+                if pcClosed
+                    z.pcCisdConfirmed := true
+                    z.pcCisdArmed     := false
+
+        if removeNow
+            array.remove(list, i)
+        else if barstate.islast and i_showFvg
+            int safeLeft = math.max(z.startBar, math.max(0, bar_index - 4000))
+            int rightX   = bar_index + i_fvgExtendBars
+            if not na(z.zoneBox)
+                box.set_left(z.zoneBox, safeLeft)
+                box.set_right(z.zoneBox, rightX)
+            if not na(z.midLine)
+                line.set_x1(z.midLine, safeLeft)
+                line.set_x2(z.midLine, rightX)
+            if not na(z.txtLbl)
+                label.set_x(z.txtLbl, int(math.round((safeLeft + rightX) / 2.0)))
+            if not na(z.brkBox)
+                box.set_right(z.brkBox, rightX)
+        i -= 1
+
+    // Once a newer FVG in the same direction reacts and breaks structure (ERL collected),
+    // invalidate any older untouched FVGs left behind in the prior leg.
+    if barstate.isconfirmed and not na(completedCutBar)
+        int j = array.size(list) - 1
+        while j >= 0
+            FvgZone oldZ = array.get(list, j)
+            if oldZ.startBar < completedCutBar
+                oldZ.state := STATE_INVALIDATED
+                cleanupFvgDrawings(oldZ, false)
+                array.remove(list, j)
+            j -= 1
+
+updateFvgList(bullFvgs)
+updateFvgList(bearFvgs)
+
+// ============================================================================
+// DRAW KEY LEVELS, ERL, RIGHT-MARGIN HTF CANDLES & HUD
+// ============================================================================
+getActiveErlTarget() =>
+    float tp = float(na)
+    int   sb = int(na)
+    if array.size(bearFvgs) > 0
+        for i = array.size(bearFvgs) - 1 to 0
+            FvgZone z = array.get(bearFvgs, i)
+            if z.state == STATE_MITIGATED and not na(z.erlTarget)
+                tp := z.erlTarget
+                sb := z.tappedBar
+                break
+    if na(tp) and array.size(bullFvgs) > 0
+        for i = array.size(bullFvgs) - 1 to 0
+            FvgZone z = array.get(bullFvgs, i)
+            if z.state == STATE_MITIGATED and not na(z.erlTarget)
+                tp := z.erlTarget
+                sb := z.tappedBar
+                break
+    [tp, sb]
+
+[activeErlPrice, activeErlBar] = getActiveErlTarget()
+
+var array<box>  htfDrawBoxes = array.new<box>()
+var array<line> htfDrawLines = array.new<line>()
+var table hudTable = table.new(position.top_right, 1, 2, bgcolor=color.new(color.white, 100), border_width=0)
+
+if barstate.islast
+    // Ensure HTF Open aligns to the exact open of the current forming HTF candle
+    float liveHtfOpen    = array.size(htfCandles) > 0 ? array.last(htfCandles).o        : htfOpen
+    int   liveHtfOpenBar = array.size(htfCandles) > 0 ? array.last(htfCandles).startBar : htfOpenBar
+
+    drawLevel(lnPdh, lbPdh, i_showLiqLines and i_showPdhPdl and showDailyProf, dayStartBar, pdh, i_pdColor, "dashed", "PDH")
+    drawLevel(lnPdl, lbPdl, i_showLiqLines and i_showPdhPdl and showDailyProf, dayStartBar, pdl, i_pdColor, "dashed", "PDL")
+    drawLevel(lnPwh, lbPwh, i_showLiqLines and i_showPwhPwl, weekStartBar, pwh, i_pwColor, "dashed", "PWH")
+    drawLevel(lnPwl, lbPwl, i_showLiqLines and i_showPwhPwl, weekStartBar, pwl, i_pwColor, "dashed", "PWL")
+    drawLevel(lnPsh, lbPsh, i_showLiqLines and i_showPshPsl and showDailyProf, lastPshStart, lastPsh, i_sessLiqColor, "dashed", "PSH")
+    drawLevel(lnPsl, lbPsl, i_showLiqLines and i_showPshPsl and showDailyProf, lastPshStart, lastPsl, i_sessLiqColor, "dashed", "PSL")
+    drawLevel(lnTdo, lbTdo, i_showTdo and showDailyProf, trueDayOpenBar, trueDayOpen, i_tdoColor, "solid", "")
+    drawLevel(lnHtf, lbHtf, i_showHtfOpen, liveHtfOpenBar, liveHtfOpen, i_htfOpenColor, "dotted", "HTF Open")
+    drawLevel(lnErl, lbErl, i_showErlLine and not na(activeErlPrice), activeErlBar, activeErlPrice, i_erlColor, "dashed", "ERL")
+
+    while array.size(htfDrawBoxes) > 0
+        box.delete(array.pop(htfDrawBoxes))
+    while array.size(htfDrawLines) > 0
+        line.delete(array.pop(htfDrawLines))
+
+    int totalHtf = array.size(htfCandles)
+    if i_showHtfCandle and totalHtf > 0
+        int count  = math.min(i_maxHtfCandles, totalHtf)
+        int startI = totalHtf - count
+        int baseX  = bar_index + i_htfOffsetBars
+        int cW     = i_htfCandleWidth
+        int halfW  = int(math.floor(cW / 2))
+        int pitch  = cW + i_htfCandleGap
+        for k = 0 to count - 1
+            HtfCandle hc = array.get(htfCandles, startI + k)
+            bool  isBull = hc.c >= hc.o
+            color bCol   = isBull ? i_htfBullBody : i_htfBearBody
+            color wCol   = isBull ? i_htfBullWick : i_htfBearWick
+            int   lx     = baseX + (k * pitch)
+            int   rx     = lx + cW
+            int   mx     = lx + halfW
+            float bTop   = math.max(hc.o, hc.c)
+            float bBot   = math.min(hc.o, hc.c)
+            if bTop > bBot
+                array.push(htfDrawBoxes, box.new(lx, bTop, rx, bBot, border_color=bCol, border_width=1, bgcolor=bCol))
+            else
+                array.push(htfDrawLines, line.new(lx, bTop, rx, bTop, color=bCol, width=2))
+            if hc.h > bTop
+                array.push(htfDrawLines, line.new(mx, hc.h, mx, bTop, color=wCol, width=1))
+            if hc.l < bBot
+                array.push(htfDrawLines, line.new(mx, bBot, mx, hc.l, color=wCol, width=1))
+
+            // Inter-candle sweep line connecting previous HTF candle's swept high/low wick to adjacent HTF candle
+            if i_showHtfSweep and k >= 1
+                HtfCandle prevHc = array.get(htfCandles, startI + k - 1)
+                int prevMx = baseX + ((k - 1) * pitch) + halfW
+                if hc.h > prevHc.h
+                    array.push(htfDrawLines, line.new(prevMx, prevHc.h, mx, prevHc.h, color=i_htfSweepCol, style=line.style_solid, width=1))
+                if hc.l < prevHc.l
+                    array.push(htfDrawLines, line.new(prevMx, prevHc.l, mx, prevHc.l, color=i_htfSweepCol, style=line.style_solid, width=1))
+
+        if i_showHtfMarFvg and count >= 3
+            for k = 2 to count - 1
+                HtfCandle mc1 = array.get(htfCandles, startI + k - 2)
+                HtfCandle mc3 = array.get(htfCandles, startI + k)
+                int flx = baseX + ((k - 2) * pitch)
+                int frx = baseX + (k * pitch) + cW
+                if mc3.l > mc1.h
+                    array.push(htfDrawBoxes, box.new(flx, mc3.l, frx, mc1.h, border_color=color.new(i_htfMarFvgCol, 100), bgcolor=i_htfMarFvgCol))
+                if mc3.h < mc1.l
+                    array.push(htfDrawBoxes, box.new(flx, mc1.l, frx, mc3.h, border_color=color.new(i_htfMarFvgCol, 100), bgcolor=i_htfMarFvgCol))
+
+    if i_showHud
+        table.cell(hudTable, 0, 0, "(" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
