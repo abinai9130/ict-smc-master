@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.27]", shorttitle="ICT 0.8.27", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.27a]", shorttitle="ICT .8.27a", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -1092,6 +1092,30 @@ if barstate.isconfirmed and not isInsideBar and array.size(htfCandles) >= 2
         lastPclSweptByExt  := low
         lastPclSweptHtfId  := htfCandleId
 
+// Each call tracks one side. Inside candles neither seed nor reset a leg.
+// Keep the newest pivot swept during the push, even if a later wick takes older liquidity.
+legSweeps(bool upper, int pivot, int pcPivot) =>
+    var int anchor = na
+    var int sweptAt = na
+    var int pcAt = na
+    if isNewHtfBar
+        pcAt := na
+    if tfSec == 60 and barstate.isconfirmed and not isInsideBar
+        bool advances = upper ? high > motherHigh[1] : low < motherLow[1]
+        if not advances
+            anchor := na
+            sweptAt := na
+            pcAt := na
+        if not na(pivot) and (na(anchor) or pivot > anchor)
+            anchor := pivot
+            sweptAt := bar_index
+        if not na(pcPivot)
+            pcAt := bar_index
+    [sweptAt, pcAt]
+
+[highXEnd, highPcEnd] = legSweeps(true, bslSweptBar, pchSweptBar)
+[lowXEnd, lowPcEnd] = legSweeps(false, sslSweptBar, pclSweptBar)
+
 overlapsGap(float barLow, float barHigh, float gapLow, float gapHigh) =>
     barLow <= gapHigh and barHigh >= gapLow
 
@@ -1484,6 +1508,25 @@ updateFvgList(array<FvgZone> list) =>
                         // A cluster breakout keeps its mother's original X and delivery open.
                         trigLiq := trigLiq and independentBar(selLiqBar) and selLiqBar < selLiqEnd and na(z.liqSweepCandleBar)
                         trigPc := trigPc and independentBar(selPcBar) and independentBar(selPcEnd) and selPcEnd == z.tapPeakBar and na(z.pcSweepCandleBar) and na(z.liqSweepCandleBar)
+                        // 1m / 15m only. Resolve each sweep independently at the SMT peak.
+                        if tfSec == 60 and peakUsable
+                            selLiqEnd := z.dir == 1 ? lowXEnd[peakAgo] : highXEnd[peakAgo]
+                            selPcEnd := z.dir == 1 ? lowPcEnd[peakAgo] : highPcEnd[peakAgo]
+                            trigLiq := independentBar(selLiqEnd) and selLiqEnd > z.imbEndBar and na(z.liqSweepCandleBar)
+                            trigPc := independentBar(selPcEnd) and selPcEnd > z.imbEndBar and na(z.pcSweepCandleBar) and na(z.liqSweepCandleBar)
+                            if trigLiq
+                                int xAgo = bar_index - selLiqEnd
+                                selLiqBar := z.dir == 1 ? sslSweptBar[xAgo] : bslSweptBar[xAgo]
+                                selLiqPrice := z.dir == 1 ? sslSweptPrice[xAgo] : bslSweptPrice[xAgo]
+                                selLiqExt := z.dir == 1 ? low[xAgo] : high[xAgo]
+                                trigLiq := independentBar(selLiqBar) and selLiqBar < selLiqEnd
+                                useOuter := selLiqEnd < z.tapPeakBar
+                            if trigPc
+                                int pcAgo = bar_index - selPcEnd
+                                selPcBar := z.dir == 1 ? pclSweptBar[pcAgo] : pchSweptBar[pcAgo]
+                                selPcPrice := z.dir == 1 ? pclSweptPrice[pcAgo] : pchSweptPrice[pcAgo]
+                                selPcExt := z.dir == 1 ? low[pcAgo] : high[pcAgo]
+                                trigPc := independentBar(selPcBar) and selPcBar < selPcEnd
                         if trigLiq or trigPc
                             z.confHtfId := htfCandleId
                             z.confExtreme := z.tapPeakPrice
@@ -1740,7 +1783,7 @@ if barstate.islast
         biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.27  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.27a  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1782,7 +1825,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = not biasEnabled ? "Off" : not biasReady ? "Waiting" : formatTfLabel(biasTf) + (partialBias ? " partial" : "")
-    dbgRow(dbgPanel, 0, "ICT 0.8.27", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.27a", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", formatTfLabel(timeframe.period) + " → " + formatTfLabel(pairedHtf) + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))
