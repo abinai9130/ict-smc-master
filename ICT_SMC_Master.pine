@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.18]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.19]", shorttitle="ICT 0.8.19", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -85,8 +85,9 @@ color  i_brkBorderCol   = input.color(color.new(#f06292, 65), "BRK Border Color"
 string GRP_HTF = "HTF Candles (Right Margin)"
 bool   i_showHtfCandle  = input.bool(true, "Show HTF Candles", group=GRP_HTF)
 bool   i_showBiasPair   = input.bool(true, "Show two bias candles beside HTF", group=GRP_HTF)
-int    i_biasOffsetBars = input.int(32, "BIAS right-margin offset (bars)", minval=1, maxval=450, group=GRP_HTF, tooltip="Distance from the current bar to the first BIAS candle. The minimum gap takes precedence.")
-int    i_biasGapBars    = input.int(8, "Minimum HTF to BIAS gap (bars)", minval=1, maxval=80, group=GRP_HTF)
+string GRP_BIAS = "BIAS Candles — Position"
+int    i_biasGapBars    = input.int(8, "Gap after HTF candles (bars)", minval=1, maxval=80, group=GRP_BIAS)
+int    i_biasOffsetBars = input.int(4, "BIAS right offset (extra bars)", minval=0, maxval=140, group=GRP_BIAS, tooltip="Moves both BIAS candles and their label right by this many additional bars.")
 int    i_maxHtfCandles  = input.int(4, "Max Candles", minval=2, maxval=10, group=GRP_HTF)
 int    i_htfOffsetBars  = input.int(12, "Right-Margin Offset", minval=4, maxval=50, group=GRP_HTF)
 int    i_htfCandleWidth = input.int(2, "Candle Width (Bars)", minval=2, maxval=10, step=2, group=GRP_HTF)
@@ -1128,6 +1129,20 @@ cisdOrigin(int dir, int sweepBar) =>
         origin := dir == -1 ? lastGreen[offset] : lastRed[offset]
     origin
 
+// PC sweeps must still break the mother range. An inside candle can supply
+// an open only, never an independent sweep or confirmation.
+pcDeliveryBar(int dir, int pivotBar, int sweepBar) =>
+    int sourceBar = na
+    int firstOffset = bar_index - sweepBar
+    int lastOffset = math.min(4000, bar_index - pivotBar - 1)
+    if firstOffset >= 0 and firstOffset <= lastOffset
+        for ago = firstOffset to lastOffset
+            bool directionMatches = dir == 1 ? close[ago] < open[ago] : close[ago] > open[ago]
+            if directionMatches
+                sourceBar := bar_index - ago
+                break
+    sourceBar
+
 updateFvgList(array<FvgZone> list) =>
     int nHtf = array.size(htfCandles)
     int completedCutBar = int(na)
@@ -1447,8 +1462,7 @@ updateFvgList(array<FvgZone> list) =>
                             clearPcCisdState(z)
                             if not sameSwingOverlap
                                 // PC delivery belongs to the actual PCH/PCL sweep, even when X uses the outer pivot.
-                                int pcOrigin = cisdOrigin(z.dir, selPcEnd)
-                                z.pcOpenBar := not na(pcOrigin) and pcOrigin > selPcBar ? pcOrigin : int(na)
+                                z.pcOpenBar := pcDeliveryBar(z.dir, selPcBar, selPcEnd)
                                 z.pcCisdArmed := not na(z.pcOpenBar) and bar_index - z.pcOpenBar <= 4000
                                 z.pcSweepCandleOpen := z.pcCisdArmed ? open[bar_index - z.pcOpenBar] : float(na)
                                 z.pcSweepCandleBar  := selPcEnd
@@ -1508,7 +1522,7 @@ updateFvgList(array<FvgZone> list) =>
                     else
                         line.set_x2(z.pcCisdLine, pcX2)
                     if i_showCisdText
-                        string pcTxt = z.dir == -1 ? "CISD (pch)" : "CISD (pcl)"
+                        string pcTxt = (z.dir == -1 ? "CISD (PCH) " : "CISD (PCL) ") + str.tostring(z.pcSweepCandleOpen, format.mintick)
                         if na(z.pcCisdLbl)
                             z.pcCisdLbl := label.new(pcX2 + 1, z.pcSweepCandleOpen, pcTxt, style=label.style_label_left, color=color.new(color.white, 100), textcolor=i_cisdColor, size=size.tiny, yloc=yloc.price, textalign=text.align_left)
                         else
@@ -1657,7 +1671,7 @@ if barstate.islast
 
         if biasEnabled and not na(biasPrevO)
             int htfRight = baseX + (count - 1) * pitch + cW
-            int bx = math.max(bar_index + i_biasOffsetBars, htfRight + i_biasGapBars)
+            int bx = htfRight + i_biasGapBars + i_biasOffsetBars
             drawMarginBar(bx, cW, biasPrevO, biasPrevH, biasPrevL, biasPrevC)
             drawMarginBar(bx + pitch, cW, biasO, biasH, biasL, close)
             label.delete(biasTag)
@@ -1665,5 +1679,5 @@ if barstate.islast
             biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "(" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.19  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
