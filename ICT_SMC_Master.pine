@@ -1,16 +1,16 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.11]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.12]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
 // ============================================================================
 // --- Killzones, Midnight Open & Asia/CBDR/Flout/ONS ---
 bool   kz_filter         = input.bool(true, "Show Killzones", group="killzones")
-string fx_indices_filter = input.string("Indices", "Forex or Indices", options=["Forex", "Indices"], inline="kz", group="killzones")
-string kz_style          = input.string("Label", "Killzone Style", options=["Label", "Top", "Bottom"], inline="kz", group="killzones")
-color  asia_color        = input.color(color.new(#ea7e7e, 80), "Asia Color", inline="kz_color", group="killzones")
-color  lokz_color        = input.color(color.new(#6c66db, 80), "London Color", inline="kz_color", group="killzones")
-color  nykz_color        = input.color(color.new(#57b070, 80), "NY Color", inline="kz_color", group="killzones")
+string fx_indices_filter = input.string("Indices", "Forex or Indices", options=["Forex", "Indices"], group="killzones")
+string kz_style          = input.string("Label", "Killzone Style", options=["Label", "Top", "Bottom"], group="killzones")
+color  asia_color        = input.color(color.new(#ea7e7e, 80), "Asia Color", group="killzones")
+color  lokz_color        = input.color(color.new(#6c66db, 80), "London Color", group="killzones")
+color  nykz_color        = input.color(color.new(#57b070, 80), "NY Color", group="killzones")
 string vert_line_style   = input.string(defval=line.style_solid, title="Vertical Line Style", options=[line.style_solid, line.style_dotted, line.style_dashed], group="killzones")
 string hide_lines        = input.string("60", "Hide Daily Profile above __ Minutes", options=["15", "30", "60", "120", "240"], group="killzones")
 
@@ -19,11 +19,11 @@ bool   show_mnoline      = input.bool(true, "Show Midnight-Opening-Line", group=
 color  mno_color         = input.color(color.new(color.orange, 65), title="", group="Midnight Open", inline="mno")
 
 string sessionInput      = input.string("Asia", "", options=["Asia", "CBDR", "Flout", "ONS"], group="Asia, CBDR, Flout")
-bool   show_asia         = input.bool(true, "Show Range", group="Asia, CBDR, Flout", inline="showasia")
-bool   extend_asia       = input.bool(true, "Extend High/Low", group="Asia, CBDR, Flout", inline="showasia")
+bool   show_asia         = input.bool(true, "Show Range", group="Asia, CBDR, Flout")
+bool   extend_asia       = input.bool(true, "Extend High/Low", group="Asia, CBDR, Flout")
 string asia_range_type   = input.string("Wicks", "Use Wicks or Bodies for Range", options=["Wicks", "Bodies"], group="Asia, CBDR, Flout")
-bool   pipsFilter        = input.bool(false, "Range Filter", tooltip="to check if asia consolidated", group="Asia, CBDR, Flout", inline="rangefilter")
-int    maxPips           = input.int(30, "maximum pips", tooltip="eu asia range should be < 30 pips", group="Asia, CBDR, Flout", inline="rangefilter")
+bool   pipsFilter        = input.bool(false, "Range Filter", tooltip="to check if asia consolidated", group="Asia, CBDR, Flout")
+int    maxPips           = input.int(30, "maximum pips", tooltip="eu asia range should be < 30 pips", group="Asia, CBDR, Flout")
 
 string GRP_LIQ = "Liquidity, Sweeps & ERL"
 bool   i_showLiqLines   = input.bool(true, "Show Liquidity Lines", group=GRP_LIQ)
