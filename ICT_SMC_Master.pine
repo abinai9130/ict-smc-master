@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.26]", shorttitle="ICT 0.8.26", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.27]", shorttitle="ICT 0.8.27", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -73,6 +73,7 @@ color  i_smtColor       = input.color(color.new(#7b2cbf, 10), "SMT Line Color", 
 string GRP_CISD = "CISD & PC CISD (FVG + SMT Gated)"
 bool   i_showCisd       = input.bool(true, "Show CISD (X Sweep Open - Dotted)", group=GRP_CISD)
 bool   i_showPcCisd     = input.bool(true, "Show PC CISD (X PCH/PCL Open - Dotted)", group=GRP_CISD)
+bool   i_previewCisd = input.bool(false, "Preview CISD on wick crosses", group=GRP_CISD, tooltip="Optional provisional lines. Only candle closes confirm and trigger alerts.")
 bool   i_showCisdText   = input.bool(true, "Show CISD Labels", group=GRP_CISD)
 color  i_cisdColor      = input.color(color.new(#2962ff, 0), "CISD Line Color", group=GRP_CISD)
 
@@ -1168,7 +1169,7 @@ bool notifySweep = input.bool(false, "Liquidity sweeps (X, PCH, PCL)", group=GRP
 bool notifyCisd = input.bool(false, "CISD", group=GRP_ALERTS)
 bool notifyPc = input.bool(false, "PCH / PCL CISD", group=GRP_ALERTS)
 bool notifyBrk = input.bool(false, "Breaker", group=GRP_ALERTS)
-bool alertClose = barstate.isrealtime and barstate.isconfirmed
+bool alertClose = barstate.isrealtime and barstate.isconfirmed and (notifySwing or notifyMit or notifySweep or notifyCisd or notifyPc or notifyBrk)
 var array<string> eventBatch = array.new_string()
 if alertClose
     array.clear(eventBatch)
@@ -1339,7 +1340,10 @@ updateFvgList(array<FvgZone> list) =>
                             int sIdx = array.size(imbSwgPool) - 1
                             while sIdx >= 0 and not trigSwingSmt
                                 LiqPoint lp = array.get(imbSwgPool, sIdx)
-                                if lp.barIdx >= z.imbStartBar and lp.barIdx <= z.imbEndBar and lp.barIdx < swgEndBar and (bar_index - lp.barIdx) <= 4000 and not array.includes(z.swgInvRefBars, lp.barIdx) and not na(lp.smtVal)
+                                // Pivots are appended chronologically, newest scanned first.
+                                if lp.barIdx < z.imbStartBar or bar_index - lp.barIdx > 4000
+                                    break
+                                if lp.barIdx <= z.imbEndBar and lp.barIdx < swgEndBar and (bar_index - lp.barIdx) <= 4000 and not array.includes(z.swgInvRefBars, lp.barIdx) and not na(lp.smtVal)
                                     if not na(z.tapPeakSmtBar) and isStrictSmtDiv(z.dir, z.tapPeakPrice, lp.price, z.tapPeakSmtBar, lp.smtVal, smtIsInverse)
                                         trigSwingSmt := true
                                         candSwgPrio  := 4
@@ -1422,15 +1426,18 @@ updateFvgList(array<FvgZone> list) =>
                         z.mitRefS      := candMitS
                         z.mitPrimBroke := primTookRef(z.dir, currHtfP, candMitP)
                         z.mitPairBroke := pairTookRef(z.dir, currHtfS, candMitS, smtIsInverse)
-                        if not na(z.mitSmtLine)
-                            line.delete(z.mitSmtLine)
-                            z.mitSmtLine := line(na)
-                        if not na(z.mitSmtLbl)
-                            label.delete(z.mitSmtLbl)
-                            z.mitSmtLbl := label(na)
                         if showSmtOnTf
-                            z.mitSmtLine := line.new(candMitBar, candMitP, currHtfBar, currHtfP, color=i_smtColor, style=line.style_dashed, width=1)
-                            z.mitSmtLbl  := label.new(int(math.round((candMitBar + currHtfBar) / 2.0)), (candMitP + currHtfP) / 2.0, i_showSmtText ? "Mit SMT\n" + smtShortName : "Mit SMT", style=label.style_none, textcolor=i_smtColor, size=size.tiny)
+                            int midX = int(math.round((candMitBar + currHtfBar) / 2.0))
+                            float midY = (candMitP + currHtfP) / 2.0
+                            if na(z.mitSmtLine)
+                                z.mitSmtLine := line.new(candMitBar, candMitP, currHtfBar, currHtfP, color=i_smtColor, style=line.style_dashed, width=1)
+                            else
+                                line.set_xy1(z.mitSmtLine, candMitBar, candMitP)
+                                line.set_xy2(z.mitSmtLine, currHtfBar, currHtfP)
+                            if na(z.mitSmtLbl)
+                                z.mitSmtLbl := label.new(midX, midY, i_showSmtText ? "Mit SMT\n" + smtShortName : "Mit SMT", style=label.style_none, textcolor=i_smtColor, size=size.tiny)
+                            else
+                                label.set_xy(z.mitSmtLbl, midX, midY)
 
                     // ------------------------------------------------------------------
                     // 3) CENTRALIZED CONFIRMATION ELIGIBILITY GATE:
@@ -1542,11 +1549,11 @@ updateFvgList(array<FvgZone> list) =>
                                 z.brkBox := box.new(z.brkBar, z.brkTop, brkRight, z.brkBot, border_color=i_brkBorderCol, border_width=1, bgcolor=i_brkColor, text=i_showBrkText ? "BRK" : "", text_color=color.new(#131722, 20), text_size=size.tiny, text_halign=text.align_center, text_valign=text.align_center)
 
         // CISD and PC CISD require a tapped gap and visible divergence at the same extreme.
-        if not removeNow and not isInsideBar and setupHasDiv(z)
+        if not removeNow and (barstate.isconfirmed or i_previewCisd) and (z.cisdArmed or z.pcCisdArmed) and not isInsideBar and setupHasDiv(z)
             if i_showCisd and z.cisdArmed and not z.cisdConfirmed and not na(z.liqSweepCandleOpen) and (bar_index - z.liqOpenBar) <= 4000
                 bool cisdCrossed = bar_index > z.liqSweepCandleBar and (z.dir == -1 ? (low < z.liqSweepCandleOpen) : (high > z.liqSweepCandleOpen))
                 bool cisdClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.liqSweepCandleOpen) : (close > z.liqSweepCandleOpen))
-                if cisdCrossed or cisdClosed
+                if cisdClosed or (i_previewCisd and cisdCrossed)
                     int cX2 = math.max(bar_index + 8, z.liqSweepCandleBar + 8)
                     if na(z.cisdLine)
                         z.cisdLine := line.new(z.liqOpenBar, z.liqSweepCandleOpen, cX2, z.liqSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
@@ -1554,9 +1561,10 @@ updateFvgList(array<FvgZone> list) =>
                         line.set_x2(z.cisdLine, cX2)
                     if i_showCisdText
                         if na(z.cisdLbl)
-                            z.cisdLbl := label.new(cX2 + 1, z.liqSweepCandleOpen, "CISD", style=label.style_label_left, color=color.new(color.white, 100), textcolor=i_cisdColor, size=size.tiny, yloc=yloc.price, textalign=text.align_left)
+                            z.cisdLbl := label.new(cX2 + 1, z.liqSweepCandleOpen, cisdClosed ? "CISD" : "CISD (preview)", style=label.style_label_left, color=color.new(color.white, 100), textcolor=i_cisdColor, size=size.tiny, yloc=yloc.price, textalign=text.align_left)
                         else
                             label.set_x(z.cisdLbl, cX2 + 1)
+                            label.set_text(z.cisdLbl, cisdClosed ? "CISD" : "CISD (preview)")
                 if cisdClosed
                     z.cisdConfirmed := true
                     if alertClose and notifyCisd
@@ -1566,18 +1574,19 @@ updateFvgList(array<FvgZone> list) =>
             if i_showPcCisd and z.pcCisdArmed and not z.pcCisdConfirmed and not na(z.pcSweepCandleOpen) and (bar_index - z.pcOpenBar) <= 4000
                 bool pcCrossed = bar_index > z.pcSweepCandleBar and (z.dir == -1 ? (low < z.pcSweepCandleOpen) : (high > z.pcSweepCandleOpen))
                 bool pcClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.pcSweepCandleOpen) : (close > z.pcSweepCandleOpen))
-                if pcCrossed or pcClosed
+                if pcClosed or (i_previewCisd and pcCrossed)
                     int pcX2 = math.max(bar_index + 8, z.pcSweepCandleBar + 8)
                     if na(z.pcCisdLine)
                         z.pcCisdLine := line.new(z.pcOpenBar, z.pcSweepCandleOpen, pcX2, z.pcSweepCandleOpen, color=i_cisdColor, style=line.style_dotted, width=1)
                     else
                         line.set_x2(z.pcCisdLine, pcX2)
                     if i_showCisdText
-                        string pcTxt = (z.dir == -1 ? "CISD (PCH) " : "CISD (PCL) ") + str.tostring(z.pcSweepCandleOpen, format.mintick)
+                        string pcTxt = (pcClosed ? "" : "Preview ") + (z.dir == -1 ? "CISD (PCH) " : "CISD (PCL) ") + str.tostring(z.pcSweepCandleOpen, format.mintick)
                         if na(z.pcCisdLbl)
                             z.pcCisdLbl := label.new(pcX2 + 1, z.pcSweepCandleOpen, pcTxt, style=label.style_label_left, color=color.new(color.white, 100), textcolor=i_cisdColor, size=size.tiny, yloc=yloc.price, textalign=text.align_left)
                         else
                             label.set_x(z.pcCisdLbl, pcX2 + 1)
+                            label.set_text(z.pcCisdLbl, pcTxt)
                 if pcClosed
                     z.pcCisdConfirmed := true
                     if alertClose and notifyPc
@@ -1731,7 +1740,7 @@ if barstate.islast
         biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.26  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.27  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1773,7 +1782,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = not biasEnabled ? "Off" : not biasReady ? "Waiting" : formatTfLabel(biasTf) + (partialBias ? " partial" : "")
-    dbgRow(dbgPanel, 0, "ICT 0.8.26", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.27", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", formatTfLabel(timeframe.period) + " → " + formatTfLabel(pairedHtf) + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))

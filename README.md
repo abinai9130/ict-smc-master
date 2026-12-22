@@ -69,3 +69,7 @@ The previous BIAS candle uses confirmed feed prices. The live candle updates fro
 In Settings → Inputs → Confirmation alerts, enable the events you want. Create a TradingView alert on the indicator using **Any alert() function call**. Recreate it after changing inputs or versions because TradingView saves a snapshot.
 
 All six switches default off. New events share one live candle-close notification. Matching direction, event text and price appear once per bar across zones. SMT follows the visible divergence gate. Sweep alerts follow qualifying sweeps even when marker display is hidden. CISD and breaker alerts require their corresponding confirmation logic to be enabled. Wick-only CISD previews do not alert. Historical bars do not send notifications.
+
+## v0.8.27 confirmation display and performance
+
+CISD and PC CISD now default to confirmed closes. Wick previews are optional. Mitigation drawings reuse handles and swing scans stop before ineligible history. See the [replay checklist](REPLAY.md).
