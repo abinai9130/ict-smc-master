@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.15]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.16]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -865,8 +865,10 @@ cleanupFvgDrawings(FvgZone z, bool keepConfirmations) =>
         label.delete(z.txtLbl)
     if keepConfirmations and hasSetupDrawings(z) and setupHasDiv(z)
         archiveFvgConfirmations(z)
+        true
     else
         clearFvgConfirmations(z)
+        false
 
 createFvg(array<FvgZone> list, int dir, float top, float bot, int startBar, int imbStartBar, int imbEndBar, int c3HtfId, float initExtreme, int initBar, float c1P, int c1B, float c1SmtHtf, float c1SmtBar, float c2P, int c2B, float c2SmtHtf, float c2SmtBar, float c3P, int c3B, float c3SmtHtf, float c3SmtBar) =>
     int   safeStart = math.max(startBar, math.max(0, bar_index - 4000))
