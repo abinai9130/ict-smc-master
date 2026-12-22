@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.24]", shorttitle="ICT 0.8.24", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.25]", shorttitle="ICT 0.8.25", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -264,17 +264,17 @@ bool isAlignedTf = tfSec == 60 or tfSec == 300 or tfSec == 900 or tfSec == 3600 
 
 formatTfLabel(string tf) =>
     switch tf
-        "1"   => "1M"
-        "5"   => "5M"
-        "15"  => "15M"
+        "1"   => "1m"
+        "5"   => "5m"
+        "15"  => "15m"
         "60"  => "1H"
         "240" => "4H"
         "D"   => "1D"
         "1D"  => "1D"
         "W"   => "1W"
         "1W"  => "1W"
-        "M"   => "1M"
-        "1M"  => "1M"
+        "M"   => "1Mo"
+        "1M"  => "1Mo"
         => tf
 
 resolveSmtPair() =>
@@ -1608,33 +1608,29 @@ drawMarginBar(int lx, int cW, float vo, float vh, float vl, float vc) =>
 
     0
 
-// Display only. Previous values are confirmed. Build the current candle from chart bars.
-string biasTf = switch tfSec
-    60 => "60"
-    300 => "240"
-    900 => "D"
-    3600 => "W"
-    14400 => "M"
+// Display only. Derive BIAS from the same HTF used by the setup.
+string biasTf = switch pairedHtf
+    "15" => "60"
+    "60" => "240"
+    "240" => "D"
+    "D" => "W"
+    "W" => "M"
     => "M"
 bool biasEnabled = i_showBiasPair and isAlignedTf and tfSec <= 14400
-var float biasPrevO = na
-var float biasPrevH = na
-var float biasPrevL = na
-var float biasPrevC = na
-var float biasO = na
+// Only the current open is known at the start. All other requested prices are offset.
+[biasPrevO, biasPrevH, biasPrevL, biasPrevC, biasO] = request.security(syminfo.tickerid, biasTf, [open[1], high[1], low[1], close[1], open], lookahead=barmerge.lookahead_on)
+bool newBias = timeframe.change(biasTf)
 var float biasH = na
 var float biasL = na
-if timeframe.change(biasTf) or barstate.isfirst
-    biasPrevO := biasO
-    biasPrevH := biasH
-    biasPrevL := biasL
-    biasPrevC := close[1]
-    biasO := open
-    biasH := high
-    biasL := low
+var bool partialBias = false
+if newBias or barstate.isfirst
+    partialBias := time > time(biasTf)
+    biasH := math.max(high, nz(biasO, open))
+    biasL := math.min(low, nz(biasO, open))
 else
     biasH := math.max(biasH, high)
     biasL := math.min(biasL, low)
+bool biasReady = biasEnabled and not na(biasPrevO) and not na(biasO)
 var label biasTag = na
 var table hudTable = table.new(position.top_right, 1, 2, bgcolor=color.new(color.white, 100), border_width=0)
 
@@ -1652,13 +1648,13 @@ if barstate.islast
         line.delete(array.pop(htfDrawLines))
 
     int totalHtf = array.size(htfCandles)
+    int count  = math.min(i_maxHtfCandles, totalHtf)
+    int startI = totalHtf - count
+    int baseX  = bar_index + i_htfOffsetBars
+    int cW     = i_htfCandleWidth
+    int halfW  = int(math.floor(cW / 2))
+    int pitch  = cW + i_htfCandleGap
     if i_showHtfCandle and totalHtf > 0
-        int count  = math.min(i_maxHtfCandles, totalHtf)
-        int startI = totalHtf - count
-        int baseX  = bar_index + i_htfOffsetBars
-        int cW     = i_htfCandleWidth
-        int halfW  = int(math.floor(cW / 2))
-        int pitch  = cW + i_htfCandleGap
         for k = 0 to count - 1
             HtfCandle hc = array.get(htfCandles, startI + k)
             int mx = baseX + k * pitch + halfW
@@ -1684,17 +1680,17 @@ if barstate.islast
                 if mc3.h < mc1.l
                     array.push(htfDrawBoxes, box.new(flx, mc1.l, frx, mc3.h, border_color=color.new(i_htfMarFvgCol, 100), bgcolor=i_htfMarFvgCol))
 
-        if biasEnabled and not na(biasPrevO)
-            int htfRight = baseX + (count - 1) * pitch + cW
-            int bx = htfRight + i_biasGapBars + i_biasOffsetBars
-            drawMarginBar(bx, cW, biasPrevO, biasPrevH, biasPrevL, biasPrevC)
-            drawMarginBar(bx + pitch, cW, biasO, biasH, biasL, close)
-            label.delete(biasTag)
-            string biasName = biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)
-            biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
+    label.delete(biasTag)
+    if biasReady
+        int htfRight = baseX + (count - 1) * pitch + cW
+        int bx = (i_showHtfCandle and count > 0 ? htfRight + i_biasGapBars : baseX) + i_biasOffsetBars
+        drawMarginBar(bx, cW, biasPrevO, biasPrevH, biasPrevL, biasPrevC)
+        drawMarginBar(bx + pitch, cW, biasO, biasH, biasL, close)
+        string biasName = formatTfLabel(biasTf) + (partialBias ? " (partial)" : "")
+        biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.24  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.25  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1735,10 +1731,10 @@ if dbgEnabled and barstate.islast
     for candidate in pool
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
-    string biasNameDbg = biasEnabled ? (biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)) : "Off"
-    dbgRow(dbgPanel, 0, "ICT 0.8.24", syminfo.ticker + " / " + smtSymbol)
+    string biasNameDbg = not biasEnabled ? "Off" : not biasReady ? "Waiting" : formatTfLabel(biasTf) + (partialBias ? " partial" : "")
+    dbgRow(dbgPanel, 0, "ICT 0.8.25", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
-    dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", timeframe.period + " → " + pairedHtf + " · " + biasNameDbg)
+    dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", formatTfLabel(timeframe.period) + " → " + formatTfLabel(pairedHtf) + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))
     dbgRow(dbgPanel, 4, "Last event · all", array.get(dbgEvents, 0))
     dbgRow(dbgPanel, 5, dbgSide + " · rank " + str.tostring(dbgRank), str.tostring(array.size(pool)) + " zones")

@@ -57,3 +57,9 @@ Replay BTCUSD 5m with 1H pairing. After ERL is taken, advance to the first wick 
 ## v0.8.24 FVG and ERL lifecycle
 
 A tap requires the candle range to overlap the gap, including an exact boundary touch. The first confirmed tap freezes the earlier range extreme and its origin. A wide tap cannot move or collect that target on the same candle because OHLC data cannot establish the order. A later confirmed candle must strictly exceed the target. Invalidation takes priority over completion. Full Traversal evaluates the previous HTF close before recording a new tap. Diagnostics show the tracking or locked price and origin bar.
+
+## v0.8.25 BIAS alignment
+
+Chart → HTF → BIAS follows 1m → 15m → 1H, 5m → 1H → 4H, 15m → 4H → 1D, 1H → 1D → 1W and 4H → 1W → 1Mo. Daily charts retain monthly HTF without BIAS.
+
+The previous BIAS candle uses confirmed feed prices. The live candle updates from chart bars and shows “partial” if chart history starts mid-period. Hide HTF candles to show BIAS alone at the base margin plus the BIAS offset. Replay across a rollover to check the closed candle against the native chart.
