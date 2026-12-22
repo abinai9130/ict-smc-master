@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.23]", shorttitle="ICT 0.8.23", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.24]", shorttitle="ICT 0.8.24", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -1091,6 +1091,9 @@ if barstate.isconfirmed and not isInsideBar and array.size(htfCandles) >= 2
         lastPclSweptByExt  := low
         lastPclSweptHtfId  := htfCandleId
 
+overlapsGap(float barLow, float barHigh, float gapLow, float gapHigh) =>
+    barLow <= gapHigh and barHigh >= gapLow
+
 isInvalidated(FvgZone z) =>
     bool htfCloseBreak = not na(justClosedHtfClose) and (z.dir == 1 ? justClosedHtfClose < z.bot : justClosedHtfClose > z.top)
     bool ltfCloseBreak = z.dir == 1 ? close < z.bot : close > z.top
@@ -1164,12 +1167,10 @@ updateFvgList(array<FvgZone> list) =>
     while i >= 0
         FvgZone z = array.get(list, i)
         bool removeNow = false
-        bool tapped = z.dir == 1 ? low <= z.top : high >= z.bot
-        if tapped
-            z.touchedNear := true
+        bool tapped = overlapsGap(low, high, z.bot, z.top)
 
         // Keep the first wick on ties. Freeze price and origin together at mitigation.
-        if z.state == STATE_ACTIVE and (z.dir == 1 ? high > z.rangeExtreme : low < z.rangeExtreme)
+        if barstate.isconfirmed and not tapped and z.state == STATE_ACTIVE and (z.dir == 1 ? high > z.rangeExtreme : low < z.rangeExtreme)
             z.rangeExtreme := z.dir == 1 ? high : low
             z.rangeBar := bar_index
 
@@ -1200,6 +1201,7 @@ updateFvgList(array<FvgZone> list) =>
                 bool justTapped = z.state == STATE_ACTIVE and tapped
                 if justTapped
                     z.state     := STATE_MITIGATED
+                    z.touchedNear := true
                     z.tappedBar := bar_index
                     z.erlTarget := z.rangeExtreme
                     if not na(z.zoneBox)
@@ -1343,7 +1345,7 @@ updateFvgList(array<FvgZone> list) =>
                     int   candMitBar = int(na)
                     float candMitP   = float(na)
                     float candMitS   = float(na)
-                    bool  currTappedFvg = z.dir == 1 ? currHtf.l <= z.top : currHtf.h >= z.bot
+                    bool  currTappedFvg = overlapsGap(currHtf.l, currHtf.h, z.bot, z.top)
 
                     if z.state == STATE_MITIGATED and currTappedFvg and (not z.prevConfSwept or currHtfBar == z.tapPeakBar) and not z.swingSmtValid and not trigSwingSmt and pairReady and i_showSmt and i_showMitSmt and nHtf >= 2
                         int mIdx = nHtf - 2
@@ -1692,7 +1694,7 @@ if barstate.islast
             biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.23  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.24  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1734,7 +1736,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = biasEnabled ? (biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)) : "Off"
-    dbgRow(dbgPanel, 0, "ICT 0.8.23", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.24", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", timeframe.period + " → " + pairedHtf + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))
@@ -1755,4 +1757,4 @@ if dbgEnabled and barstate.islast
         dbgRow(dbgPanel, 13, "CISD", dbgPrice(zone.liqSweepCandleOpen) + " · " + dbgState(zone.cisdArmed, zone.cisdConfirmed, i_showCisd))
         dbgRow(dbgPanel, 14, "PC CISD", dbgPrice(zone.pcSweepCandleOpen) + " · " + dbgState(zone.pcCisdArmed, zone.pcCisdConfirmed, i_showPcCisd))
         dbgRow(dbgPanel, 15, "Breaker", dbgPrice(zone.brkBot) + " – " + dbgPrice(zone.brkTop) + " · " + dbgState(zone.brkArmed, zone.brkConfirmed, i_showBrk))
-        dbgRow(dbgPanel, 16, "Locked ERL", dbgPrice(zone.erlTarget))
+        dbgRow(dbgPanel, 16, na(zone.erlTarget) ? "Tracking ERL" : "Locked ERL", dbgPrice(nz(zone.erlTarget, zone.rangeExtreme)) + " @" + str.tostring(zone.rangeBar))

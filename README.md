@@ -53,3 +53,7 @@ Replay USDCHF 1H to check that an internal sweep cannot replace the protected lo
 Taking ERL preserves recent confirmations subject to the history limit. A later wick below the bullish protected low or above the bearish protected high removes that setup's SMT, sweep labels and lines, CISDs and breaker. Equality preserves the setup. A break on the ERL candle also prevents archiving the broken setup.
 
 Replay BTCUSD 5m with 1H pairing. After ERL is taken, advance to the first wick under the marked setup low. Verify both the sweep and confirmation drawings disappear while unrelated session levels remain.
+
+## v0.8.24 FVG and ERL lifecycle
+
+A tap requires the candle range to overlap the gap, including an exact boundary touch. The first confirmed tap freezes the earlier range extreme and its origin. A wide tap cannot move or collect that target on the same candle because OHLC data cannot establish the order. A later confirmed candle must strictly exceed the target. Invalidation takes priority over completion. Full Traversal evaluates the previous HTF close before recording a new tap. Diagnostics show the tracking or locked price and origin bar.
