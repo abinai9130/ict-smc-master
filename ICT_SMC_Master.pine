@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.21]", shorttitle="ICT 0.8.21", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.22]", shorttitle="ICT 0.8.22", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -704,8 +704,17 @@ independentBar(int idx) =>
     int ago = bar_index - idx
     not na(idx) and ago >= 0 and ago <= 4000 and not isInsideBar[ago]
 
-float leftMaxH = ta.highest(high, i_liqPivotLen)[1]
-float leftMinL = ta.lowest(low,   i_liqPivotLen)[1]
+// Count independent candles only. A long cluster cannot age out its mother.
+var array<float> pivotHighs = array.new_float()
+var array<float> pivotLows = array.new_float()
+float leftMaxH = array.size(pivotHighs) == i_liqPivotLen ? array.max(pivotHighs) : na
+float leftMinL = array.size(pivotLows) == i_liqPivotLen ? array.min(pivotLows) : na
+if barstate.isconfirmed and not isInsideBar
+    array.push(pivotHighs, high)
+    array.push(pivotLows, low)
+    if array.size(pivotHighs) > i_liqPivotLen
+        array.shift(pivotHighs)
+        array.shift(pivotLows)
 
 var array<LiqPoint> ltfBslList = array.new<LiqPoint>()
 var array<LiqPoint> ltfSslList = array.new<LiqPoint>()
@@ -728,18 +737,6 @@ float bslSweptPrice = float(na)
 bool  sslSweptNow   = false
 int   sslSweptBar   = int(na)
 float sslSweptPrice = float(na)
-
-var int   lastBslSweptBar    = int(na)
-var float lastBslSweptPrice  = float(na)
-var int   lastBslSweptByBar  = int(na)
-var float lastBslSweptByExt  = float(na)
-var int   lastBslSweptHtfId  = int(na)
-
-var int   lastSslSweptBar    = int(na)
-var float lastSslSweptPrice  = float(na)
-var int   lastSslSweptByBar  = int(na)
-var float lastSslSweptByExt  = float(na)
-var int   lastSslSweptHtfId  = int(na)
 
 var int   lastPchSweptBar    = int(na)
 var float lastPchSweptPrice  = float(na)
@@ -1061,19 +1058,6 @@ if barstate.isconfirmed and not isInsideBar
                 sslSweptBar   := lp.barIdx
                 sslSweptPrice := lp.price
         lj -= 1
-
-    if bslSweptNow and (na(lastBslSweptBar) or bslSweptBar > lastBslSweptBar)
-        lastBslSweptBar    := bslSweptBar
-        lastBslSweptPrice  := bslSweptPrice
-        lastBslSweptByBar  := bar_index
-        lastBslSweptByExt  := high
-        lastBslSweptHtfId  := htfCandleId
-    if sslSweptNow and (na(lastSslSweptBar) or sslSweptBar > lastSslSweptBar)
-        lastSslSweptBar    := sslSweptBar
-        lastSslSweptPrice  := sslSweptPrice
-        lastSslSweptByBar  := bar_index
-        lastSslSweptByExt  := low
-        lastSslSweptHtfId  := htfCandleId
 
 bool  pchSweptNow   = false
 int   pchSweptBar   = int(na)
@@ -1417,42 +1401,36 @@ updateFvgList(array<FvgZone> list) =>
                     if not confEligible and not na(z.confExtreme)
                         clearDependentConfirmations(z)
                     if confEligible and not isInsideBar
-                        bool useRecentBsl   = z.dir == -1 and not na(lastBslSweptBar) and lastBslSweptHtfId == htfCandleId and (not bslSweptNow or lastBslSweptBar > bslSweptBar)
-                        bool useRecentSsl   = z.dir == 1  and not na(lastSslSweptBar) and lastSslSweptHtfId == htfCandleId and (not sslSweptNow or lastSslSweptBar > sslSweptBar)
-                        bool delayedLiqTrig = na(z.liqSweepCandleBar) and (z.dir == -1 ? useRecentBsl : useRecentSsl)
-
+                        // Resolve the original sweep even when SMT appears several bars later.
+                        int peakAgo = bar_index - z.tapPeakBar
+                        bool peakUsable = independentBar(z.tapPeakBar) and htfCandleId[peakAgo] == htfCandleId
+                        if not peakUsable
+                            peakAgo := 0
+                        bool peakSweep = z.dir == 1 ? sslSweptNow[peakAgo] : bslSweptNow[peakAgo]
+                        int motherIdx = outerBar[peakAgo]
+                        bool clusterBreak = z.dir == 1 ? breaksClusterLow[peakAgo] : breaksClusterHigh[peakAgo]
+                        bool useOuter = peakUsable and clusterBreak and motherIdx > z.imbEndBar and independentBar(motherIdx) and (z.dir == 1 ? sslSweptNow[bar_index - motherIdx] : bslSweptNow[bar_index - motherIdx])
+                        int sweepAgo = useOuter ? bar_index - motherIdx : peakAgo
                         bool useRecentPch   = z.dir == -1 and not na(lastPchSweptBar) and lastPchSweptHtfId == htfCandleId and not pchSweptNow
                         bool useRecentPcl   = z.dir == 1  and not na(lastPclSweptBar) and lastPclSweptHtfId == htfCandleId and not pclSweptNow
                         bool delayedPcTrig  = na(z.pcSweepCandleBar) and (z.dir == -1 ? useRecentPch : useRecentPcl)
 
-                        bool trigLiq = isAlignedTf and ((z.dir == -1 ? bslSweptNow : sslSweptNow) or delayedLiqTrig)
+                        bool trigLiq = isAlignedTf and peakUsable and (peakSweep or useOuter)
                         bool trigPc  = isAlignedTf and ((z.dir == -1 ? pchSweptNow : pclSweptNow) or delayedPcTrig)
 
-                        int   selLiqBar   = z.dir == -1 ? (useRecentBsl ? lastBslSweptBar    : bslSweptBar)   : (useRecentSsl ? lastSslSweptBar    : sslSweptBar)
-                        float selLiqPrice = z.dir == -1 ? (useRecentBsl ? lastBslSweptPrice  : bslSweptPrice) : (useRecentSsl ? lastSslSweptPrice  : sslSweptPrice)
-                        int   selLiqEnd   = z.dir == -1 ? (useRecentBsl ? lastBslSweptByBar  : bar_index)     : (useRecentSsl ? lastSslSweptByBar  : bar_index)
-                        float selLiqExt   = z.dir == -1 ? (useRecentBsl ? lastBslSweptByExt  : high)          : (useRecentSsl ? lastSslSweptByExt  : low)
+                        int selLiqBar = z.dir == 1 ? sslSweptBar[sweepAgo] : bslSweptBar[sweepAgo]
+                        float selLiqPrice = z.dir == 1 ? sslSweptPrice[sweepAgo] : bslSweptPrice[sweepAgo]
+                        int selLiqEnd = bar_index - sweepAgo
+                        float selLiqExt = z.dir == 1 ? low[peakAgo] : high[peakAgo]
 
                         int   selPcBar    = z.dir == -1 ? (useRecentPch ? lastPchSweptBar    : pchSweptBar)   : (useRecentPcl ? lastPclSweptBar    : pclSweptBar)
                         float selPcPrice  = z.dir == -1 ? (useRecentPch ? lastPchSweptPrice  : pchSweptPrice) : (useRecentPcl ? lastPclSweptPrice  : pclSweptPrice)
                         int   selPcEnd    = z.dir == -1 ? (useRecentPch ? lastPchSweptByBar  : bar_index)     : (useRecentPcl ? lastPclSweptByBar  : bar_index)
                         float selPcExt    = z.dir == -1 ? (useRecentPch ? lastPchSweptByExt  : high)          : (useRecentPcl ? lastPclSweptByExt  : low)
 
-                        // Only the candle making the setup extreme can supply X or PCH/PCL.
-                        // The pivot and the sweep candle are distinct. A delayed SMT keeps the original endpoint.
-                        trigLiq := trigLiq and independentBar(selLiqBar) and independentBar(selLiqEnd) and selLiqEnd == z.tapPeakBar and na(z.liqSweepCandleBar)
+                        // A cluster breakout keeps its mother's original X and delivery open.
+                        trigLiq := trigLiq and independentBar(selLiqBar) and selLiqBar < selLiqEnd and na(z.liqSweepCandleBar)
                         trigPc := trigPc and independentBar(selPcBar) and independentBar(selPcEnd) and selPcEnd == z.tapPeakBar and na(z.pcSweepCandleBar) and na(z.liqSweepCandleBar)
-                        // A breakout after consolidation can complete the mother's earlier X.
-                        // Retain that pivot for the breaker and that candle for delivery.
-                        bool outerSweep = z.dir == 1 ? breaksClusterLow and lastSslSweptByBar[1] == outerBar : breaksClusterHigh and lastBslSweptByBar[1] == outerBar
-                        int outerPivot = z.dir == 1 ? lastSslSweptBar[1] : lastBslSweptBar[1]
-                        bool useOuter = isAlignedTf and outerSweep and independentBar(outerPivot) and z.tapPeakBar == bar_index and outerBar > z.imbEndBar and na(z.liqSweepCandleBar)
-                        if useOuter
-                            trigLiq := true
-                            selLiqBar := outerPivot
-                            selLiqPrice := z.dir == 1 ? lastSslSweptPrice[1] : lastBslSweptPrice[1]
-                            selLiqEnd := outerBar
-                            selLiqExt := z.dir == 1 ? low : high
                         if trigLiq or trigPc
                             z.confHtfId := htfCandleId
                             z.confExtreme := z.tapPeakPrice
@@ -1467,7 +1445,7 @@ updateFvgList(array<FvgZone> list) =>
                             z.liqSweepCandleBar  := selLiqEnd
                             z.liqSweepCandleExt  := selLiqExt
 
-                            armBreakerForZone(z, selLiqBar, useOuter ? bar_index : selLiqEnd, selLiqPrice)
+                            armBreakerForZone(z, selLiqBar, useOuter ? z.tapPeakBar : selLiqEnd, selLiqPrice)
 
                             if i_showSwgSweep
                                 string xTxt = sameSwingOverlap ? (z.dir == -1 ? "X / X (PCH)" : "X / X (PCL)") : "X"
@@ -1698,7 +1676,7 @@ if barstate.islast
             biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.21  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.22  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1740,7 +1718,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = biasEnabled ? (biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)) : "Off"
-    dbgRow(dbgPanel, 0, "ICT 0.8.21", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.22", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", timeframe.period + " → " + pairedHtf + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))

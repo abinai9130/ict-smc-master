@@ -41,3 +41,9 @@ For replay, compare USDJPY 1H with the panel off and on. Check the PC CISD open 
 Only paired candles with matching opening times and both high and low available contribute new pair prices. The primary chart still tracks sweeps during gaps. Existing divergence retains its normal invalidation rules. The adjacent-bar tolerance still uses genuine neighboring observations.
 
 Replay a session gap on USDCHF/DXY with Diagnostics enabled. During a time mismatch or missing candle, the pair plots should be empty and no new SMT should form. After synchronization, check that a complementary break of the reference clears the old divergence and dependent confirmations. Repeat for BTCUSD/ETHUSD on daily bars.
+
+## v0.8.22 liquidity and inside bars
+
+The X pivot length now counts closed independent candles. Until that many are available, no pivot is seeded. Equal boundaries remain inside the mother range. A delayed SMT reads the sweep at its own peak within the current HTF candle. A directional cluster breakout can retain the mother's X and delivery open. The breakout sets the breaker scan endpoint even when divergence appears later.
+
+Replay USDCHF 1H to check that an internal sweep cannot replace the protected low. For USDJPY 1H, verify nested candles produce no X, CISD or breaker confirmation and that a qualifying breakout retains the mother sweep. Repeat with highs for a bearish setup.
