@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.8]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.9]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -59,6 +59,7 @@ color  i_bearFvgColor   = input.color(color.new(#f4a261, 75), "Bearish FVG Color
 color  i_mitFvgColor    = input.color(color.new(#9e9e9e, 85), "Mitigated FVG Color", group=GRP_FVG)
 
 string GRP_SMT = "SMT Divergence (LTF Display, FVG-Gated)"
+bool   i_feedDebug      = input.bool(false, "Inspect SMT pair in Data Window", group=GRP_SMT, tooltip="Shows pair highs and lows only for matching bar times. A match of 0 means missing or carried-forward data.")
 bool   i_showSmt        = input.bool(true, "Display SMT", group=GRP_SMT)
 bool   i_showSmtText    = input.bool(true, "With SMT Pair Text", group=GRP_SMT)
 bool   i_showSwingSmt   = input.bool(true, "Swing SMT (Imbalance Leg C2-C4 & LTF Swings)", group=GRP_SMT)
@@ -184,7 +185,7 @@ type FvgZone
     float swgRefS             // Reference SMT pair extreme of active Swing SMT
     bool  swgPrimBroke        // True once primary takes swgRefP
     bool  swgPairBroke        // True once SMT pair takes swgRefS (both true => invalidated)
-    int   swgInvRefBar        // Last invalidated Swing SMT reference bar (prevents reappearing)
+    array<int> swgInvRefBars  // Invalidated references for this zone
     // HTF Mitigation SMT state & dynamic invalidation (FVG-tap candles only, C5->C6/C7/C8)
     bool  mitSmtValid         // Per-FVG HTF Mitigation SMT validity (only when no Swing SMT)
     int   mitRefBar           // Reference bar of active HTF Mitigation SMT
@@ -192,7 +193,7 @@ type FvgZone
     float mitRefS             // Reference SMT pair HTF extreme of active Mitigation SMT
     bool  mitPrimBroke        // True once primary takes mitRefP
     bool  mitPairBroke        // True once SMT pair takes mitRefS (both true => invalidated)
-    int   mitInvRefBar        // Last invalidated Mitigation SMT reference bar
+    array<int> mitInvRefBars  // Invalidated references for this zone
     // Confirmation & structure tracking
     int   confHtfId           // HTF candle ID where current confirmations were placed
     float confExtreme         // Extreme price of the current confirmation leg
@@ -630,7 +631,11 @@ getSwingExtremeBetween(int startB, int endB, bool findLow) =>
 // ============================================================================
 // MODULE 8 & 9A: SMT DATA & INSIDE-BAR-FILTERED STRUCTURAL LTF SWING POOL
 // ============================================================================
-[smtH, smtL] = request.security(smtSymbol, timeframe.period, [high, low], lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+[smtH, smtL, smtTime] = request.security(smtSymbol, timeframe.period, [high, low, time], lookahead=barmerge.lookahead_off, ignore_invalid_symbol=true)
+bool smtTimeMatch = not na(smtTime) and smtTime == time
+plot(i_feedDebug and smtTimeMatch ? smtH : na, "SMT pair high", display=display.data_window, precision=6)
+plot(i_feedDebug and smtTimeMatch ? smtL : na, "SMT pair low", display=display.data_window, precision=6)
+plot(i_feedDebug ? (smtTimeMatch ? 1 : 0) : na, "SMT pair time match", display=display.data_window, precision=0)
 float smtValForHigh = smtIsInverse ? smtL : smtH
 float smtValForLow  = smtIsInverse ? smtH : smtL
 float prevSmtValH   = smtValForHigh[1]
@@ -858,7 +863,7 @@ createFvg(array<FvgZone> list, int dir, float top, float bot, int startBar, int 
             m := line.new(safeStart, mid, bar_index + i_fvgExtendBars, mid, color=color.new(#131722, 65), style=line.style_solid, width=1)
         if i_showFvgText
             lb := label.new(int(math.round((safeStart + bar_index) / 2.0)), mid, "FVG", style=label.style_none, textcolor=color.new(#131722, 40), size=size.tiny)
-    array.push(list, FvgZone.new(dir, top, bot, mid, safeStart, imbStartBar, imbEndBar, c3HtfId, STATE_ACTIVE, false, int(na), initExtreme, float(na), c1P, c1B, c1SmtHtf, c1SmtBar, c2P, c2B, c2SmtHtf, c2SmtBar, c3P, c3B, c3SmtHtf, c3SmtBar, float(na), float(na), int(na), float(na), float(na), false, 99, int(na), float(na), float(na), false, false, int(na), false, int(na), float(na), float(na), false, false, int(na), int(na), float(na), false, false, false, float(na), int(na), float(na), false, false, float(na), int(na), float(na), false, false, float(na), float(na), int(na), b, m, lb, line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), box(na)))
+    array.push(list, FvgZone.new(dir, top, bot, mid, safeStart, imbStartBar, imbEndBar, c3HtfId, STATE_ACTIVE, false, int(na), initExtreme, float(na), c1P, c1B, c1SmtHtf, c1SmtBar, c2P, c2B, c2SmtHtf, c2SmtBar, c3P, c3B, c3SmtHtf, c3SmtBar, float(na), float(na), int(na), float(na), float(na), false, 99, int(na), float(na), float(na), false, false, array.new_int(0), false, int(na), float(na), float(na), false, false, array.new_int(0), int(na), float(na), false, false, false, float(na), int(na), float(na), false, false, float(na), int(na), float(na), false, false, float(na), float(na), int(na), b, m, lb, line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), line(na), label(na), box(na)))
     if array.size(list) > i_maxFvgPerDir
         cleanupFvgDrawings(array.shift(list), true)
 
@@ -877,12 +882,12 @@ mergeSmtExtreme(int dir, float a, float b, bool inv) =>
     float res = na(a) ? b : na(b) ? a : (dir == -1 ? (inv ? math.min(a, b) : math.max(a, b)) : (inv ? math.max(a, b) : math.min(a, b)))
     res
 
-checkImbCandleSmt(int dir, float currHtfP, float currHtfS, float tapP, float tapSBar, float refP, int refBar, float refSHtf, float refSBar, int invRefBar, int endBar, bool inv) =>
+checkImbCandleSmt(int dir, float currHtfP, float currHtfS, float tapP, float tapSBar, float refP, int refBar, float refSHtf, float refSBar, array<int> invRefBars, int endBar, bool inv) =>
     bool  matched = false
     float usedS   = float(na)
     bool  pBroke  = false
     bool  sBroke  = false
-    if not na(refBar) and not na(refP) and (bar_index - refBar) <= 4000 and refBar < endBar and refBar != invRefBar
+    if not na(refBar) and not na(refP) and (bar_index - refBar) <= 4000 and refBar < endBar and not array.includes(invRefBars, refBar)
         if not na(refSHtf) and isStrictSmtDiv(dir, currHtfP, refP, currHtfS, refSHtf, inv)
             matched := true
             usedS   := refSHtf
@@ -1128,7 +1133,7 @@ updateFvgList(array<FvgZone> list) =>
                     if pairTookRef(z.dir, currBarS, z.swgRefS, smtIsInverse)
                         z.swgPairBroke := true
                     if z.swgPrimBroke and z.swgPairBroke
-                        z.swgInvRefBar := z.swgRefBar
+                        array.push(z.swgInvRefBars, z.swgRefBar)
                         clearSwingSmtVisuals(z)
                         smtInvalidatedNow := true
 
@@ -1138,7 +1143,7 @@ updateFvgList(array<FvgZone> list) =>
                     if pairTookRef(z.dir, currBarS, z.mitRefS, smtIsInverse)
                         z.mitPairBroke := true
                     if z.mitPrimBroke and z.mitPairBroke
-                        z.mitInvRefBar := z.mitRefBar
+                        array.push(z.mitInvRefBars, z.mitRefBar)
                         clearMitSmtVisuals(z)
                         smtInvalidatedNow := true
 
@@ -1189,7 +1194,7 @@ updateFvgList(array<FvgZone> list) =>
 
                         // Priority 1: Displacement candle C2 (chart C3) — allowed on new extreme or priority upgrade
                         if isStrictNewExt or z.swgPriority > 1
-                            [m2, s2, pb2, sb2] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC2Price, z.fvgC2Bar, z.fvgC2SmtHtf, z.fvgC2SmtBar, z.swgInvRefBar, swgEndBar, smtIsInverse)
+                            [m2, s2, pb2, sb2] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC2Price, z.fvgC2Bar, z.fvgC2SmtHtf, z.fvgC2SmtBar, z.swgInvRefBars, swgEndBar, smtIsInverse)
                             if m2
                                 trigSwingSmt := true
                                 candSwgPrio  := 1
@@ -1201,7 +1206,7 @@ updateFvgList(array<FvgZone> list) =>
 
                         // Priority 2: First FVG candle C1 (chart C2)
                         if not trigSwingSmt and (isStrictNewExt or z.swgPriority > 2)
-                            [m1, s1, pb1, sb1] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC1Price, z.fvgC1Bar, z.fvgC1SmtHtf, z.fvgC1SmtBar, z.swgInvRefBar, swgEndBar, smtIsInverse)
+                            [m1, s1, pb1, sb1] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC1Price, z.fvgC1Bar, z.fvgC1SmtHtf, z.fvgC1SmtBar, z.swgInvRefBars, swgEndBar, smtIsInverse)
                             if m1
                                 trigSwingSmt := true
                                 candSwgPrio  := 2
@@ -1213,7 +1218,7 @@ updateFvgList(array<FvgZone> list) =>
 
                         // Priority 3: Third FVG candle C3 (chart C4)
                         if not trigSwingSmt and (isStrictNewExt or z.swgPriority > 3)
-                            [m3, s3, pb3, sb3] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC3Price, z.fvgC3Bar, z.fvgC3SmtHtf, z.fvgC3SmtBar, z.swgInvRefBar, swgEndBar, smtIsInverse)
+                            [m3, s3, pb3, sb3] = checkImbCandleSmt(z.dir, currHtfP, currHtfS, z.tapPeakPrice, z.tapPeakSmtBar, z.fvgC3Price, z.fvgC3Bar, z.fvgC3SmtHtf, z.fvgC3SmtBar, z.swgInvRefBars, swgEndBar, smtIsInverse)
                             if m3
                                 trigSwingSmt := true
                                 candSwgPrio  := 3
@@ -1229,7 +1234,7 @@ updateFvgList(array<FvgZone> list) =>
                             int sIdx = array.size(imbSwgPool) - 1
                             while sIdx >= 0 and not trigSwingSmt
                                 LiqPoint lp = array.get(imbSwgPool, sIdx)
-                                if lp.barIdx >= z.imbStartBar and lp.barIdx <= z.imbEndBar and lp.barIdx < swgEndBar and (bar_index - lp.barIdx) <= 4000 and lp.barIdx != z.swgInvRefBar and not na(lp.smtVal)
+                                if lp.barIdx >= z.imbStartBar and lp.barIdx <= z.imbEndBar and lp.barIdx < swgEndBar and (bar_index - lp.barIdx) <= 4000 and not array.includes(z.swgInvRefBars, lp.barIdx) and not na(lp.smtVal)
                                     if not na(z.tapPeakSmtBar) and isStrictSmtDiv(z.dir, z.tapPeakPrice, lp.price, z.tapPeakSmtBar, lp.smtVal, smtIsInverse)
                                         trigSwingSmt := true
                                         candSwgPrio  := 4
@@ -1270,7 +1275,7 @@ updateFvgList(array<FvgZone> list) =>
                                 int   pBar = z.dir == -1 ? prevC.highBar : prevC.lowBar
                                 float pP   = z.dir == -1 ? prevC.h       : prevC.l
                                 float pS   = z.dir == -1 ? (smtIsInverse ? prevC.smtL : prevC.smtH) : (smtIsInverse ? prevC.smtH : prevC.smtL)
-                                if (bar_index - pBar) <= 4000 and pBar < currHtfBar and pBar != z.mitInvRefBar
+                                if (bar_index - pBar) <= 4000 and pBar < currHtfBar and not array.includes(z.mitInvRefBars, pBar)
                                     if isStrictSmtDiv(z.dir, currHtfP, pP, currHtfS, pS, smtIsInverse)
                                         if not z.mitSmtValid or z.mitRefBar != pBar or (z.dir == -1 ? currHtfP > z.mitRefP : currHtfP < z.mitRefP)
                                             trigMitSmt := true
