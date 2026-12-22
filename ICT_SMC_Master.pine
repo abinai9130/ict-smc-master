@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.12]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.13]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -200,7 +200,7 @@ type FvgZone
     // Confirmation & structure tracking
     int   confHtfId           // HTF candle ID where current confirmations were placed
     float confExtreme         // Extreme price of the current confirmation leg
-    bool  prevConfSwept       // True once a newer HTF candle strictly exceeds confExtreme
+    bool  prevConfSwept       // Wait for fresh SMT after the protected wick breaks
     bool  cisdArmed           // True after an LTF X sweep arms CISD on the sweeping candle
     bool  cisdConfirmed       // True once a confirmed candle closes through the X sweeping candle's open
     float liqSweepCandleOpen  // Exact Open price of the candle that swept X High / X Low
@@ -1179,10 +1179,12 @@ updateFvgList(array<FvgZone> list) =>
                         if not na(z.tapPeakBar) and bar_index <= z.tapPeakBar + 1 and not na(currBarS)
                             z.tapPeakSmtBar := mergeSmtExtreme(z.dir, z.tapPeakSmtBar, currBarS, smtIsInverse)
 
-                    if not na(z.confHtfId) and htfCandleId > z.confHtfId
-                        bool sweptPrev = z.dir == -1 ? (high > z.confExtreme) : (low < z.confExtreme)
-                        if sweptPrev
-                            z.prevConfSwept := true
+                    // A wick beyond the protected low/high ends this leg, even within one HTF candle.
+                    if not na(z.confExtreme) and primTookRef(z.dir, currBarP, z.confExtreme)
+                        clearFvgConfirmations(z)
+                        z.prevConfSwept := true
+                        z.confExtreme := float(na)
+                        z.confHtfId := int(na)
 
                     // ------------------------------------------------------------------
                     // 1) SWING SMT (Imbalance Leg C2..C4 & LTF Swings -> FVG Tap Peak)
@@ -1274,7 +1276,7 @@ updateFvgList(array<FvgZone> list) =>
                     float candMitS   = float(na)
                     bool  currTappedFvg = z.dir == 1 ? currHtf.l <= z.top : currHtf.h >= z.bot
 
-                    if z.state == STATE_MITIGATED and currTappedFvg and not z.swingSmtValid and not trigSwingSmt and not na(smtH) and i_showSmt and i_showMitSmt and nHtf >= 2
+                    if z.state == STATE_MITIGATED and currTappedFvg and (not z.prevConfSwept or currHtfBar == z.tapPeakBar) and not z.swingSmtValid and not trigSwingSmt and not na(smtH) and i_showSmt and i_showMitSmt and nHtf >= 2
                         int mIdx = nHtf - 2
                         while mIdx >= 0 and not trigMitSmt
                             HtfCandle prevC = array.get(htfCandles, mIdx)
@@ -1295,9 +1297,6 @@ updateFvgList(array<FvgZone> list) =>
                             mIdx -= 1
 
                     if z.prevConfSwept and (trigSwingSmt or trigMitSmt)
-                        clearFvgConfirmations(z)
-                        z.confHtfId     := htfCandleId
-                        z.confExtreme   := z.dir == -1 ? high : low
                         z.prevConfSwept := false
 
                     // Update & plot Swing SMT (visible on LTF only; removes any fallback Mitigation SMT)
@@ -1345,27 +1344,19 @@ updateFvgList(array<FvgZone> list) =>
                     //    FVG Approach AND (Valid Swing SMT OR Valid HTF Mitigation SMT)
                     // ------------------------------------------------------------------
                     bool smtValidForFvg = i_showSmt and ((i_showSwingSmt and z.swingSmtValid) or (i_showMitSmt and z.mitSmtValid))
-                    bool confEligible   = fvgApproach and smtValidForFvg
+                    bool confEligible   = fvgApproach and smtValidForFvg and not z.prevConfSwept
 
                     if confEligible
                         bool useRecentBsl   = z.dir == -1 and not na(lastBslSweptBar) and lastBslSweptHtfId == htfCandleId and (not bslSweptNow or lastBslSweptBar > bslSweptBar)
                         bool useRecentSsl   = z.dir == 1  and not na(lastSslSweptBar) and lastSslSweptHtfId == htfCandleId and (not sslSweptNow or lastSslSweptBar > sslSweptBar)
-                        bool delayedLiqTrig = na(z.liqSweepLine) and (z.dir == -1 ? useRecentBsl : useRecentSsl)
+                        bool delayedLiqTrig = na(z.liqSweepCandleBar) and (z.dir == -1 ? useRecentBsl : useRecentSsl)
 
                         bool useRecentPch   = z.dir == -1 and not na(lastPchSweptBar) and lastPchSweptHtfId == htfCandleId and not pchSweptNow
                         bool useRecentPcl   = z.dir == 1  and not na(lastPclSweptBar) and lastPclSweptHtfId == htfCandleId and not pclSweptNow
-                        bool delayedPcTrig  = na(z.pcSweepLine) and (z.dir == -1 ? useRecentPch : useRecentPcl)
+                        bool delayedPcTrig  = na(z.pcSweepCandleBar) and (z.dir == -1 ? useRecentPch : useRecentPcl)
 
                         bool trigLiq = isAlignedTf and ((z.dir == -1 ? bslSweptNow : sslSweptNow) or delayedLiqTrig)
                         bool trigPc  = isAlignedTf and ((z.dir == -1 ? pchSweptNow : pclSweptNow) or delayedPcTrig)
-
-                        bool anyConfNow = trigLiq or trigPc or trigSwingSmt or trigMitSmt
-                        if anyConfNow
-                            if na(z.confHtfId)
-                                z.confHtfId   := htfCandleId
-                                z.confExtreme := z.dir == -1 ? math.max(high, nz(z.tapPeakPrice, high)) : math.min(low, nz(z.tapPeakPrice, low))
-                            else if z.confHtfId == htfCandleId
-                                z.confExtreme := z.dir == -1 ? math.max(z.confExtreme, high) : math.min(z.confExtreme, low)
 
                         int   selLiqBar   = z.dir == -1 ? (useRecentBsl ? lastBslSweptBar    : bslSweptBar)   : (useRecentSsl ? lastSslSweptBar    : sslSweptBar)
                         float selLiqPrice = z.dir == -1 ? (useRecentBsl ? lastBslSweptPrice  : bslSweptPrice) : (useRecentSsl ? lastSslSweptPrice  : sslSweptPrice)
@@ -1379,14 +1370,17 @@ updateFvgList(array<FvgZone> list) =>
                         float selPcOpen   = z.dir == -1 ? (useRecentPch ? lastPchSweptByOpen : open)          : (useRecentPcl ? lastPclSweptByOpen : open)
                         float selPcExt    = z.dir == -1 ? (useRecentPch ? lastPchSweptByExt  : high)          : (useRecentPcl ? lastPclSweptByExt  : low)
 
+                        // Only the candle making the setup extreme can supply X or PCH/PCL.
+                        // The pivot and the sweep candle are distinct. A delayed SMT keeps the original endpoint.
+                        trigLiq := trigLiq and selLiqEnd == z.tapPeakBar and na(z.liqSweepCandleBar)
+                        trigPc := trigPc and selPcEnd == z.tapPeakBar and na(z.pcSweepCandleBar) and na(z.liqSweepCandleBar)
+                        if trigLiq or trigPc
+                            z.confHtfId := htfCandleId
+                            z.confExtreme := z.tapPeakPrice
+
                         bool sameSwingOverlap = trigLiq and trigPc and not na(selLiqBar) and not na(selPcBar) and selLiqBar == selPcBar
 
                         if trigLiq
-                            if not sameSwingOverlap and not na(z.pcSweepCandleBar) and z.pcSweepCandleBar < selLiqEnd
-                                bool sweptOldPc = selLiqBar == z.pcSweepCandleBar or (not na(z.pcSweepCandleExt) and (z.dir == -1 ? selLiqExt > z.pcSweepCandleExt : selLiqExt < z.pcSweepCandleExt))
-                                if sweptOldPc
-                                    clearPcCisdState(z)
-
                             clearCisdState(z)
                             z.cisdArmed          := true
                             z.liqSweepCandleOpen := selLiqOpen
@@ -1404,11 +1398,6 @@ updateFvgList(array<FvgZone> list) =>
                                 z.liqSweepLbl  := nlb
 
                         if trigPc
-                            if not sameSwingOverlap and not na(z.liqSweepCandleBar) and z.liqSweepCandleBar < selPcEnd and not na(z.liqSweepCandleExt)
-                                bool sweptOldLiq = z.dir == -1 ? selPcExt > z.liqSweepCandleExt : selPcExt < z.liqSweepCandleExt
-                                if sweptOldLiq
-                                    clearCisdState(z)
-
                             clearPcCisdState(z)
                             if not sameSwingOverlap
                                 z.pcCisdArmed       := true
@@ -1442,7 +1431,7 @@ updateFvgList(array<FvgZone> list) =>
 
         // CISD & PC CISD strictly gated by FVG Approach AND Valid (Non-Invalidated) SMT
         bool smtGateLive = i_showSmt and ((i_showSwingSmt and z.swingSmtValid) or (i_showMitSmt and z.mitSmtValid))
-        if not removeNow and fvgApproach and smtGateLive
+        if not removeNow and fvgApproach and smtGateLive and not z.prevConfSwept
             if i_showCisd and z.cisdArmed and not z.cisdConfirmed and not na(z.liqSweepCandleOpen) and (bar_index - z.liqSweepCandleBar) <= 4000
                 bool cisdCrossed = bar_index > z.liqSweepCandleBar and (z.dir == -1 ? (low < z.liqSweepCandleOpen) : (high > z.liqSweepCandleOpen))
                 bool cisdClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.liqSweepCandleOpen) : (close > z.liqSweepCandleOpen))
