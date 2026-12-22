@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.25]", shorttitle="ICT 0.8.25", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.26]", shorttitle="ICT 0.8.26", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -1160,12 +1160,34 @@ while archiveIdx >= 0
             array.set(dbgEvents, 0, (saved.dir == 1 ? "Bull" : "Bear") + " archive wick break @" + str.tostring(bar_index))
     archiveIdx -= 1
 
+// Collect only new events on the live closing update. No historical backlog.
+string GRP_ALERTS = "Confirmation alerts"
+bool notifySwing = input.bool(false, "Swing SMT", group=GRP_ALERTS)
+bool notifyMit = input.bool(false, "Mitigation SMT", group=GRP_ALERTS)
+bool notifySweep = input.bool(false, "Liquidity sweeps (X, PCH, PCL)", group=GRP_ALERTS)
+bool notifyCisd = input.bool(false, "CISD", group=GRP_ALERTS)
+bool notifyPc = input.bool(false, "PCH / PCL CISD", group=GRP_ALERTS)
+bool notifyBrk = input.bool(false, "Breaker", group=GRP_ALERTS)
+bool alertClose = barstate.isrealtime and barstate.isconfirmed
+var array<string> eventBatch = array.new_string()
+if alertClose
+    array.clear(eventBatch)
+
+queueNotice(FvgZone z, string kind, float price) =>
+    string item = (z.dir == 1 ? "Bullish " : "Bearish ") + kind + " @ " + str.tostring(price, format.mintick)
+    if not array.includes(eventBatch, item)
+        array.push(eventBatch, item)
+    true
+
 updateFvgList(array<FvgZone> list) =>
     int nHtf = array.size(htfCandles)
     int completedCutBar = int(na)
     int i = array.size(list) - 1
     while i >= 0
         FvgZone z = array.get(list, i)
+        int priorPeak = z.tapPeakBar
+        bool hadSwing = alertClose and z.swingSmtValid and setupHasDiv(z)
+        bool hadMit = alertClose and z.mitSmtValid and setupHasDiv(z)
         bool removeNow = false
         bool tapped = overlapsGap(low, high, z.bot, z.top)
 
@@ -1415,6 +1437,12 @@ updateFvgList(array<FvgZone> list) =>
                     //    Actual FVG tap and visible SMT at this setup extreme
                     // ------------------------------------------------------------------
                     bool confEligible   = setupHasDiv(z)
+                    if alertClose and confEligible
+                        bool newPeak = na(priorPeak) or priorPeak != z.tapPeakBar
+                        if notifySwing and z.swingSmtValid and (newPeak or not hadSwing)
+                            queueNotice(z, "Swing SMT " + smtShortName, z.tapPeakPrice)
+                        if notifyMit and z.mitSmtValid and (newPeak or not hadMit)
+                            queueNotice(z, "Mitigation SMT " + smtShortName, z.tapPeakPrice)
 
                     if not confEligible and not na(z.confExtreme)
                         clearDependentConfirmations(z)
@@ -1456,6 +1484,8 @@ updateFvgList(array<FvgZone> list) =>
                         bool sameSwingOverlap = trigLiq and trigPc and not na(selLiqBar) and not na(selPcBar) and selLiqBar == selPcBar
 
                         if trigLiq
+                            if alertClose and notifySweep
+                                queueNotice(z, sameSwingOverlap ? (z.dir == 1 ? "X / PCL" : "X / PCH") : "X", selLiqPrice)
                             clearCisdState(z)
                             z.liqOpenBar := cisdOrigin(z.dir, selLiqEnd)
                             z.cisdArmed := not na(z.liqOpenBar) and bar_index - z.liqOpenBar <= 4000
@@ -1474,6 +1504,8 @@ updateFvgList(array<FvgZone> list) =>
                                 z.liqSweepLbl  := nlb
 
                         if trigPc
+                            if alertClose and notifySweep and not sameSwingOverlap
+                                queueNotice(z, z.dir == 1 ? "PCL" : "PCH", selPcPrice)
                             clearPcCisdState(z)
                             if not sameSwingOverlap
                                 // PC delivery belongs to the actual PCH/PCL sweep, even when X uses the outer pivot.
@@ -1501,6 +1533,8 @@ updateFvgList(array<FvgZone> list) =>
                             bool brkBroken = z.dir == -1 ? (close < z.brkBot) : (close > z.brkTop)
                             if brkBroken
                                 z.brkConfirmed := true
+                                if alertClose and notifyBrk
+                                    queueNotice(z, "Breaker", z.dir == 1 ? z.brkTop : z.brkBot)
                                 z.brkArmed     := false
                                 if not na(z.brkBox)
                                     box.delete(z.brkBox)
@@ -1525,6 +1559,8 @@ updateFvgList(array<FvgZone> list) =>
                             label.set_x(z.cisdLbl, cX2 + 1)
                 if cisdClosed
                     z.cisdConfirmed := true
+                    if alertClose and notifyCisd
+                        queueNotice(z, "CISD", z.liqSweepCandleOpen)
                     z.cisdArmed     := false
 
             if i_showPcCisd and z.pcCisdArmed and not z.pcCisdConfirmed and not na(z.pcSweepCandleOpen) and (bar_index - z.pcOpenBar) <= 4000
@@ -1544,6 +1580,8 @@ updateFvgList(array<FvgZone> list) =>
                             label.set_x(z.pcCisdLbl, pcX2 + 1)
                 if pcClosed
                     z.pcCisdConfirmed := true
+                    if alertClose and notifyPc
+                        queueNotice(z, z.dir == 1 ? "PCL CISD" : "PCH CISD", z.pcSweepCandleOpen)
                     z.pcCisdArmed     := false
 
         if barstate.islast and not removeNow and i_showErlLine and z.state == STATE_MITIGATED
@@ -1582,6 +1620,9 @@ updateFvgList(array<FvgZone> list) =>
 
 updateFvgList(bullFvgs)
 updateFvgList(bearFvgs)
+if alertClose and array.size(eventBatch) > 0
+    string noticeHeader = syminfo.tickerid + " · " + formatTfLabel(timeframe.period) + " / " + formatTfLabel(pairedHtf)
+    alert(noticeHeader + "\n" + array.join(eventBatch, "\n"), alert.freq_once_per_bar_close)
 
 // ============================================================================
 // DRAW KEY LEVELS, ERL, RIGHT-MARGIN HTF CANDLES & HUD
@@ -1690,7 +1731,7 @@ if barstate.islast
         biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.25  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.26  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
 
 // Diagnostics read the same zone objects and eligibility gate as the drawings.
@@ -1732,7 +1773,7 @@ if dbgEnabled and barstate.islast
         array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
     string feed = not pairComplete or na(smtTime) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
     string biasNameDbg = not biasEnabled ? "Off" : not biasReady ? "Waiting" : formatTfLabel(biasTf) + (partialBias ? " partial" : "")
-    dbgRow(dbgPanel, 0, "ICT 0.8.25", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 0, "ICT 0.8.26", syminfo.ticker + " / " + smtSymbol)
     dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
     dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", formatTfLabel(timeframe.period) + " → " + formatTfLabel(pairedHtf) + " · " + biasNameDbg)
     dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))

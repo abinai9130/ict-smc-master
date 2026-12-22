@@ -63,3 +63,9 @@ A tap requires the candle range to overlap the gap, including an exact boundary 
 Chart → HTF → BIAS follows 1m → 15m → 1H, 5m → 1H → 4H, 15m → 4H → 1D, 1H → 1D → 1W and 4H → 1W → 1Mo. Daily charts retain monthly HTF without BIAS.
 
 The previous BIAS candle uses confirmed feed prices. The live candle updates from chart bars and shows “partial” if chart history starts mid-period. Hide HTF candles to show BIAS alone at the base margin plus the BIAS offset. Replay across a rollover to check the closed candle against the native chart.
+
+## v0.8.26 confirmation alerts
+
+In Settings → Inputs → Confirmation alerts, enable the events you want. Create a TradingView alert on the indicator using **Any alert() function call**. Recreate it after changing inputs or versions because TradingView saves a snapshot.
+
+All six switches default off. New events share one live candle-close notification. Matching direction, event text and price appear once per bar across zones. SMT follows the visible divergence gate. Sweep alerts follow qualifying sweeps even when marker display is hidden. CISD and breaker alerts require their corresponding confirmation logic to be enabled. Wick-only CISD previews do not alert. Historical bars do not send notifications.
