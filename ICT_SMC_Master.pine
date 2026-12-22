@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.13]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.14]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -349,15 +349,8 @@ var color  kz_color   = color(na)
 var bool   in_kz      = false
 var string kz_text    = ""
 
-var float kzCurrHigh   = float(na)
-var float kzCurrLow    = float(na)
-var int   kzCurrStart  = int(na)
-var float lastPsh      = float(na)
-var float lastPsl      = float(na)
-var int   lastPshStart = int(na)
-
 if timeframe.in_seconds() < timeframe.in_seconds("60")
-    if kz_filter
+    if kz_filter or (i_showLiqLines and i_showPshPsl)
         if fx_indices_filter == "Forex"
             if not na(time(timeframe.period, "2000-0000", timezone="America/New_York"))
                 in_kz    := true
@@ -395,23 +388,11 @@ if timeframe.in_seconds() < timeframe.in_seconds("60")
     else
         in_kz := false
 
-    if in_kz and not in_kz[1]
-        kzCurrStart := bar_index
-        kzCurrHigh  := high
-        kzCurrLow   := low
-    else if in_kz
-        kzCurrHigh := na(kzCurrHigh) ? high : math.max(kzCurrHigh, high)
-        kzCurrLow  := na(kzCurrLow)  ? low  : math.min(kzCurrLow, low)
-    if in_kz[1] and not in_kz and not na(kzCurrHigh)
-        lastPsh      := kzCurrHigh
-        lastPsl      := kzCurrLow
-        lastPshStart := kzCurrStart
-
     var box  kz_box        = box(na)
     var line kz_start_line = line(na)
     var line kz_end_line   = line(na)
 
-    if kz_style == "Label"
+    if kz_filter and kz_style == "Label"
         if in_kz and not in_kz[1]
             kz_box        := box.new(bar_index, high, bar_index, low, border_color=color.new(color.red, 100), bgcolor=kz_color, text=kz_text, text_size=size.tiny)
             kz_start_line := line.new(bar_index, high, bar_index, box.get_top(kz_box), color=kz_color, style=vert_line_style)
@@ -516,22 +497,80 @@ if timeframe.in_seconds() < timeframe.in_seconds("60")
     if not is_new_session and not na(mno_line)
         line.set_x2(mno_line, bar_index + 1)
 
-plotchar(top_bottom == 1 and in_kz and timeframe.in_seconds() < timeframe.in_seconds("61"), "in_killzone_top", "•", location.top, size=size.tiny, color=color.new(kz_color, 30))
-plotchar(top_bottom == 2 and in_kz and timeframe.in_seconds() < timeframe.in_seconds("61"), "in_killzone_bot", "•", location.bottom, size=size.tiny, color=color.new(kz_color, 30))
+plotchar(kz_filter and top_bottom == 1 and in_kz and timeframe.in_seconds() < timeframe.in_seconds("61"), "in_killzone_top", "•", location.top, size=size.tiny, color=color.new(kz_color, 30))
+plotchar(kz_filter and top_bottom == 2 and in_kz and timeframe.in_seconds() < timeframe.in_seconds("61"), "in_killzone_bot", "•", location.bottom, size=size.tiny, color=color.new(kz_color, 30))
 
 // ============================================================================
 // MODULE 4: KEY LEVELS, OPENS & RECENT CONFIRMED FVG ARCHIVE (LAST N FVGs)
 // ============================================================================
-[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_off)
-[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_off)
+// Track each completed range from its actual wick. Time coordinates span long weeks on 1m.
+type WickLevel
+    float price
+    bool upper
+    string caption
+    line segment
+    label tag
+
+var array<WickLevel> liveLevels = array.new<WickLevel>()
+var array<WickLevel> sweptLevels = array.new<WickLevel>()
+
+trimLevels(array<WickLevel> pool, int limit) =>
+    if array.size(pool) > limit
+        WickLevel oldest = array.shift(pool)
+        line.delete(oldest.segment)
+        label.delete(oldest.tag)
+
+addWickLevel(float price, int originTime, bool upper, string caption, color shade) =>
+    line segment = line.new(originTime, price, time, price, xloc=xloc.bar_time, color=shade, style=line.style_dashed)
+    label tag = label.new(time, price, caption, xloc=xloc.bar_time, style=label.style_label_left, color=color.new(shade, 100), textcolor=shade, size=size.tiny)
+    array.push(liveLevels, WickLevel.new(price, upper, caption, segment, tag))
+    trimLevels(liveLevels, 60)
+
+// Each written call owns independent persistent extrema. Publish before consuming the next bar.
+trackWicks(bool enabled, bool finish, bool collect, string prefix, color shade) =>
+    var float hi = na
+    var float lo = na
+    var int hiTime = na
+    var int loTime = na
+    if enabled
+        if finish and not na(hi)
+            addWickLevel(hi, hiTime, true, prefix + "H", shade)
+            addWickLevel(lo, loTime, false, prefix + "L", shade)
+            hi := na
+            lo := na
+        if collect
+            if na(hi) or high > hi
+                hi := high
+                hiTime := time
+            if na(lo) or low < lo
+                lo := low
+                loTime := time
+    0
+
+bool sessionChanged = in_kz and in_kz[1] and kz_text != kz_text[1]
+trackWicks(i_showLiqLines and i_showPdhPdl and showDailyProf and tfSec <= 86400, timeframe.change("D"), true, "PD", i_pdColor)
+trackWicks(i_showLiqLines and i_showPwhPwl and tfSec <= 604800, timeframe.change("W"), true, "PW", i_pwColor)
+trackWicks(i_showLiqLines and i_showPshPsl and showDailyProf and tfSec < 3600, in_kz[1] and (not in_kz or sessionChanged), in_kz, "PS", i_sessLiqColor)
+
+int wickIndex = array.size(liveLevels) - 1
+while wickIndex >= 0
+    WickLevel level = array.get(liveLevels, wickIndex)
+    bool crossed = level.upper ? high > level.price : low < level.price
+    if crossed or barstate.islast
+        line.set_x2(level.segment, time)
+        label.set_x(level.tag, time)
+    if crossed
+        label.set_text(level.tag, level.caption + " (swept)")
+        array.remove(liveLevels, wickIndex)
+        array.push(sweptLevels, level)
+        trimLevels(sweptLevels, 24)
+    wickIndex -= 1
 
 // Exact current forming HTF candle Open (captured live on isNewHtfBar, never lagged by 1 HTF bar)
 var float htfOpen        = open
 var int   htfOpenBar     = bar_index
 var float trueDayOpen    = na
 var int   trueDayOpenBar = bar_index
-var int   dayStartBar    = bar_index
-var int   weekStartBar   = bar_index
 bool isNewHtfBar = ta.change(time(pairedHtf)) != 0
 if isNewHtfBar or bar_index == 0
     htfOpen    := open
@@ -539,11 +578,6 @@ if isNewHtfBar or bar_index == 0
 if ta.change(dayofmonth(time, "America/New_York")) != 0
     trueDayOpen    := open
     trueDayOpenBar := bar_index
-if ta.change(time("D")) != 0
-    dayStartBar := bar_index
-if ta.change(time("W")) != 0
-    weekStartBar := bar_index
-
 drawLevel(line ln, label lb, bool cond, int x1, float price, color col, string styleStr, string txt) =>
     if cond and not na(price) and not na(x1)
         int safeX1 = math.max(x1, math.max(0, bar_index - 4000))
@@ -563,18 +597,6 @@ drawLevel(line ln, label lb, bool cond, int x1, float price, color col, string s
         line.set_xy2(ln, int(na), float(na))
         label.set_xy(lb, int(na), float(na))
 
-var line  lnPdh = line.new(int(na), float(na), int(na), float(na), width=1)
-var label lbPdh = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
-var line  lnPdl = line.new(int(na), float(na), int(na), float(na), width=1)
-var label lbPdl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
-var line  lnPwh = line.new(int(na), float(na), int(na), float(na), width=1)
-var label lbPwh = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
-var line  lnPwl = line.new(int(na), float(na), int(na), float(na), width=1)
-var label lbPwl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
-var line  lnPsh = line.new(int(na), float(na), int(na), float(na), width=1)
-var label lbPsh = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
-var line  lnPsl = line.new(int(na), float(na), int(na), float(na), width=1)
-var label lbPsl = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
 var line  lnTdo = line.new(int(na), float(na), int(na), float(na), width=1)
 var label lbTdo = label.new(int(na), float(na), "", style=label.style_none, size=size.tiny, textalign=text.align_left)
 var line  lnHtf = line.new(int(na), float(na), int(na), float(na), width=1)
@@ -1426,7 +1448,7 @@ updateFvgList(array<FvgZone> list) =>
                                 z.brkArmed     := false
                                 if not na(z.brkBox)
                                     box.delete(z.brkBox)
-                                int brkRight = bar_index + i_fvgExtendBars
+                                int brkRight = bar_index + 1
                                 z.brkBox := box.new(z.brkBar, z.brkTop, brkRight, z.brkBot, border_color=i_brkBorderCol, border_width=1, bgcolor=i_brkColor, text=i_showBrkText ? "BRK" : "", text_color=color.new(#131722, 20), text_size=size.tiny, text_halign=text.align_center, text_valign=text.align_center)
 
         // CISD & PC CISD strictly gated by FVG Approach AND Valid (Non-Invalidated) SMT
@@ -1489,8 +1511,6 @@ updateFvgList(array<FvgZone> list) =>
                 line.set_x2(z.midLine, rightX)
             if not na(z.txtLbl)
                 label.set_x(z.txtLbl, int(math.round((safeLeft + rightX) / 2.0)))
-            if not na(z.brkBox)
-                box.set_right(z.brkBox, rightX)
         i -= 1
 
     // Once a newer FVG in the same direction reacts and breaks structure (ERL collected),
@@ -1521,12 +1541,6 @@ if barstate.islast
     float liveHtfOpen    = array.size(htfCandles) > 0 ? array.last(htfCandles).o        : htfOpen
     int   liveHtfOpenBar = array.size(htfCandles) > 0 ? array.last(htfCandles).startBar : htfOpenBar
 
-    drawLevel(lnPdh, lbPdh, i_showLiqLines and i_showPdhPdl and showDailyProf, dayStartBar, pdh, i_pdColor, "dashed", "PDH")
-    drawLevel(lnPdl, lbPdl, i_showLiqLines and i_showPdhPdl and showDailyProf, dayStartBar, pdl, i_pdColor, "dashed", "PDL")
-    drawLevel(lnPwh, lbPwh, i_showLiqLines and i_showPwhPwl, weekStartBar, pwh, i_pwColor, "dashed", "PWH")
-    drawLevel(lnPwl, lbPwl, i_showLiqLines and i_showPwhPwl, weekStartBar, pwl, i_pwColor, "dashed", "PWL")
-    drawLevel(lnPsh, lbPsh, i_showLiqLines and i_showPshPsl and showDailyProf, lastPshStart, lastPsh, i_sessLiqColor, "dashed", "PSH")
-    drawLevel(lnPsl, lbPsl, i_showLiqLines and i_showPshPsl and showDailyProf, lastPshStart, lastPsl, i_sessLiqColor, "dashed", "PSL")
     drawLevel(lnTdo, lbTdo, i_showTdo and showDailyProf, trueDayOpenBar, trueDayOpen, i_tdoColor, "solid", "")
     drawLevel(lnHtf, lbHtf, i_showHtfOpen, liveHtfOpenBar, liveHtfOpen, i_htfOpenColor, "dotted", "HTF Open")
 
