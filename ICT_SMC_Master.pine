@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.16]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.17]", shorttitle="ICT/SMC", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -29,7 +29,7 @@ string GRP_LIQ = "Liquidity, Sweeps & ERL"
 bool   i_showLiqLines   = input.bool(true, "Show Liquidity Lines", group=GRP_LIQ)
 bool   i_showPshPsl     = input.bool(false, "Show Prev Session (PSH/PSL)", group=GRP_LIQ)
 color  i_sessLiqColor   = input.color(color.new(#e9c46a, 15), "Session Liq Color", group=GRP_LIQ)
-bool   i_showPdhPdl     = input.bool(true, "Show Prev Day (PDH/PDL)", group=GRP_LIQ)
+bool   i_showPdhPdl     = input.bool(true, "Show Prev Day (PDH/PDL) through 4H", group=GRP_LIQ)
 color  i_pdColor        = input.color(color.new(#f4a261, 10), "Prev Day Color", group=GRP_LIQ)
 bool   i_showPwhPwl     = input.bool(true, "Show Prev Week (PWH/PWL)", group=GRP_LIQ)
 color  i_pwColor        = input.color(color.new(#4361ee, 10), "Prev Week Color", group=GRP_LIQ)
@@ -84,6 +84,7 @@ color  i_brkBorderCol   = input.color(color.new(#f06292, 65), "BRK Border Color"
 
 string GRP_HTF = "HTF Candles (Right Margin)"
 bool   i_showHtfCandle  = input.bool(true, "Show HTF Candles", group=GRP_HTF)
+bool   i_showBiasPair   = input.bool(true, "Show two bias candles beside HTF", group=GRP_HTF)
 int    i_maxHtfCandles  = input.int(4, "Max Candles", minval=2, maxval=10, group=GRP_HTF)
 int    i_htfOffsetBars  = input.int(12, "Right-Margin Offset", minval=4, maxval=50, group=GRP_HTF)
 int    i_htfCandleWidth = input.int(2, "Candle Width (Bars)", minval=2, maxval=10, step=2, group=GRP_HTF)
@@ -556,7 +557,7 @@ trackWicks(bool enabled, bool finish, bool collect, string prefix, color shade) 
     0
 
 bool sessionChanged = in_kz and in_kz[1] and kz_text != kz_text[1]
-trackWicks(i_showLiqLines and i_showPdhPdl and showDailyProf and tfSec <= 86400, timeframe.change("D"), true, "PD", i_pdColor)
+trackWicks(i_showLiqLines and i_showPdhPdl and tfSec <= 14400, timeframe.change("D"), true, "PD", i_pdColor)
 trackWicks(i_showLiqLines and i_showPwhPwl and tfSec <= 604800, timeframe.change("W"), true, "PW", i_pwColor)
 trackWicks(i_showLiqLines and i_showPshPsl and showDailyProf and tfSec < 3600, in_kz[1] and (not in_kz or sessionChanged), in_kz, "PS", i_sessLiqColor)
 
@@ -678,8 +679,22 @@ float smtValForLow  = smtIsInverse ? smtH : smtL
 float prevSmtValH   = smtValForHigh[1]
 float prevSmtValL   = smtValForLow[1]
 
-float prevHigh1 = high[1]
-float prevLow1  = low[1]
+// Nested bars remain inside until price leaves the last independent candle.
+var float motherHigh = na
+var float motherLow = na
+var int motherBar = na
+bool isInsideBar = not na(motherBar) and high <= motherHigh and low >= motherLow
+bool breaksClusterLow = isInsideBar[1] and low < motherLow
+bool breaksClusterHigh = isInsideBar[1] and high > motherHigh
+int outerBar = motherBar
+if not isInsideBar
+    motherHigh := high
+    motherLow := low
+    motherBar := bar_index
+
+independentBar(int idx) =>
+    int ago = bar_index - idx
+    not na(idx) and ago >= 0 and ago <= 4000 and not isInsideBar[ago]
 
 float leftMaxH = ta.highest(high, i_liqPivotLen)[1]
 float leftMinL = ta.lowest(low,   i_liqPivotLen)[1]
@@ -983,8 +998,7 @@ else
     curr.c      := close
     curr.endBar := bar_index
 
-if barstate.isconfirmed
-    bool isInsideBar = not na(prevHigh1) and high <= prevHigh1 and low >= prevLow1
+if barstate.isconfirmed and not isInsideBar
 
     if candSwgHighActive
         if high > candSwgHigh
@@ -1060,7 +1074,7 @@ bool  pclSweptNow   = false
 int   pclSweptBar   = int(na)
 float pclSweptPrice = float(na)
 
-if barstate.isconfirmed and array.size(htfCandles) >= 2
+if barstate.isconfirmed and not isInsideBar and array.size(htfCandles) >= 2
     HtfCandle prevHtf = array.get(htfCandles, array.size(htfCandles) - 2)
     if not prevHtfHighSwept and high > prevHtf.h
         prevHtfHighSwept   := true
@@ -1103,8 +1117,8 @@ isInvalidated(FvgZone z) =>
     baseInv or htfMssBreak
 
 // Resolve against the sweep bar even when divergence is confirmed later.
-int lastGreen = ta.valuewhen(close > open, bar_index, 0)
-int lastRed = ta.valuewhen(close < open, bar_index, 0)
+int lastGreen = ta.valuewhen(not isInsideBar and close > open, bar_index, 0)
+int lastRed = ta.valuewhen(not isInsideBar and close < open, bar_index, 0)
 cisdOrigin(int dir, int sweepBar) =>
     int offset = bar_index - sweepBar
     int origin = na
@@ -1366,7 +1380,7 @@ updateFvgList(array<FvgZone> list) =>
 
                     if not confEligible and not na(z.confExtreme)
                         clearDependentConfirmations(z)
-                    if confEligible
+                    if confEligible and not isInsideBar
                         bool useRecentBsl   = z.dir == -1 and not na(lastBslSweptBar) and lastBslSweptHtfId == htfCandleId and (not bslSweptNow or lastBslSweptBar > bslSweptBar)
                         bool useRecentSsl   = z.dir == 1  and not na(lastSslSweptBar) and lastSslSweptHtfId == htfCandleId and (not sslSweptNow or lastSslSweptBar > sslSweptBar)
                         bool delayedLiqTrig = na(z.liqSweepCandleBar) and (z.dir == -1 ? useRecentBsl : useRecentSsl)
@@ -1390,8 +1404,19 @@ updateFvgList(array<FvgZone> list) =>
 
                         // Only the candle making the setup extreme can supply X or PCH/PCL.
                         // The pivot and the sweep candle are distinct. A delayed SMT keeps the original endpoint.
-                        trigLiq := trigLiq and selLiqEnd == z.tapPeakBar and na(z.liqSweepCandleBar)
-                        trigPc := trigPc and selPcEnd == z.tapPeakBar and na(z.pcSweepCandleBar) and na(z.liqSweepCandleBar)
+                        trigLiq := trigLiq and independentBar(selLiqBar) and independentBar(selLiqEnd) and selLiqEnd == z.tapPeakBar and na(z.liqSweepCandleBar)
+                        trigPc := trigPc and independentBar(selPcBar) and independentBar(selPcEnd) and selPcEnd == z.tapPeakBar and na(z.pcSweepCandleBar) and na(z.liqSweepCandleBar)
+                        // A breakout after consolidation can complete the mother's earlier X.
+                        // Retain that pivot for the breaker and that candle for delivery.
+                        bool outerSweep = z.dir == 1 ? breaksClusterLow and lastSslSweptByBar[1] == outerBar : breaksClusterHigh and lastBslSweptByBar[1] == outerBar
+                        int outerPivot = z.dir == 1 ? lastSslSweptBar[1] : lastBslSweptBar[1]
+                        bool useOuter = isAlignedTf and outerSweep and independentBar(outerPivot) and z.tapPeakBar == bar_index and outerBar > z.imbEndBar and na(z.liqSweepCandleBar)
+                        if useOuter
+                            trigLiq := true
+                            selLiqBar := outerPivot
+                            selLiqPrice := z.dir == 1 ? lastSslSweptPrice[1] : lastBslSweptPrice[1]
+                            selLiqEnd := outerBar
+                            selLiqExt := z.dir == 1 ? low : high
                         if trigLiq or trigPc
                             z.confHtfId := htfCandleId
                             z.confExtreme := z.tapPeakPrice
@@ -1406,7 +1431,7 @@ updateFvgList(array<FvgZone> list) =>
                             z.liqSweepCandleBar  := selLiqEnd
                             z.liqSweepCandleExt  := selLiqExt
 
-                            armBreakerForZone(z, selLiqBar, selLiqEnd, selLiqPrice)
+                            armBreakerForZone(z, selLiqBar, useOuter ? bar_index : selLiqEnd, selLiqPrice)
 
                             if i_showSwgSweep
                                 string xTxt = sameSwingOverlap ? (z.dir == -1 ? "X / X (PCH)" : "X / X (PCL)") : "X"
@@ -1419,7 +1444,7 @@ updateFvgList(array<FvgZone> list) =>
                         if trigPc
                             clearPcCisdState(z)
                             if not sameSwingOverlap
-                                z.pcOpenBar := cisdOrigin(z.dir, selPcEnd)
+                                z.pcOpenBar := cisdOrigin(z.dir, useOuter ? outerBar : selPcEnd)
                                 z.pcCisdArmed := not na(z.pcOpenBar) and bar_index - z.pcOpenBar <= 4000
                                 z.pcSweepCandleOpen := z.pcCisdArmed ? open[bar_index - z.pcOpenBar] : float(na)
                                 z.pcSweepCandleBar  := selPcEnd
@@ -1450,7 +1475,7 @@ updateFvgList(array<FvgZone> list) =>
                                 z.brkBox := box.new(z.brkBar, z.brkTop, brkRight, z.brkBot, border_color=i_brkBorderCol, border_width=1, bgcolor=i_brkColor, text=i_showBrkText ? "BRK" : "", text_color=color.new(#131722, 20), text_size=size.tiny, text_halign=text.align_center, text_valign=text.align_center)
 
         // CISD and PC CISD require a tapped gap and visible divergence at the same extreme.
-        if not removeNow and setupHasDiv(z)
+        if not removeNow and not isInsideBar and setupHasDiv(z)
             if i_showCisd and z.cisdArmed and not z.cisdConfirmed and not na(z.liqSweepCandleOpen) and (bar_index - z.liqOpenBar) <= 4000
                 bool cisdCrossed = bar_index > z.liqSweepCandleBar and (z.dir == -1 ? (low < z.liqSweepCandleOpen) : (high > z.liqSweepCandleOpen))
                 bool cisdClosed  = barstate.isconfirmed and (z.dir == -1 ? (close < z.liqSweepCandleOpen) : (close > z.liqSweepCandleOpen))
@@ -1531,6 +1556,53 @@ updateFvgList(bearFvgs)
 
 var array<box>  htfDrawBoxes = array.new<box>()
 var array<line> htfDrawLines = array.new<line>()
+drawMarginBar(int lx, int cW, float vo, float vh, float vl, float vc) =>
+    bool  isBull = vc >= vo
+    color bCol   = isBull ? i_htfBullBody : i_htfBearBody
+    color wCol   = isBull ? i_htfBullWick : i_htfBearWick
+    int   rx     = lx + cW
+    int   mx     = lx + int(cW / 2)
+    float bTop   = math.max(vo, vc)
+    float bBot   = math.min(vo, vc)
+    if bTop > bBot
+        array.push(htfDrawBoxes, box.new(lx, bTop, rx, bBot, border_color=bCol, border_width=1, bgcolor=bCol))
+    else
+        array.push(htfDrawLines, line.new(lx, bTop, rx, bTop, color=bCol, width=2))
+    if vh > bTop
+        array.push(htfDrawLines, line.new(mx, vh, mx, bTop, color=wCol, width=1))
+    if vl < bBot
+        array.push(htfDrawLines, line.new(mx, bBot, mx, vl, color=wCol, width=1))
+
+    0
+
+// Display only. Previous values are confirmed. Build the current candle from chart bars.
+string biasTf = switch tfSec
+    60 => "60"
+    300 => "240"
+    900 => "D"
+    3600 => "W"
+    14400 => "M"
+    => "M"
+bool biasEnabled = i_showBiasPair and isAlignedTf and tfSec <= 14400
+var float biasPrevO = na
+var float biasPrevH = na
+var float biasPrevL = na
+var float biasPrevC = na
+var float biasO = na
+var float biasH = na
+var float biasL = na
+if timeframe.change(biasTf) or barstate.isfirst
+    biasPrevO := biasO
+    biasPrevH := biasH
+    biasPrevL := biasL
+    biasPrevC := close[1]
+    biasO := open
+    biasH := high
+    biasL := low
+else
+    biasH := math.max(biasH, high)
+    biasL := math.min(biasL, low)
+var label biasTag = na
 var table hudTable = table.new(position.top_right, 1, 2, bgcolor=color.new(color.white, 100), border_width=0)
 
 if barstate.islast
@@ -1556,22 +1628,8 @@ if barstate.islast
         int pitch  = cW + i_htfCandleGap
         for k = 0 to count - 1
             HtfCandle hc = array.get(htfCandles, startI + k)
-            bool  isBull = hc.c >= hc.o
-            color bCol   = isBull ? i_htfBullBody : i_htfBearBody
-            color wCol   = isBull ? i_htfBullWick : i_htfBearWick
-            int   lx     = baseX + (k * pitch)
-            int   rx     = lx + cW
-            int   mx     = lx + halfW
-            float bTop   = math.max(hc.o, hc.c)
-            float bBot   = math.min(hc.o, hc.c)
-            if bTop > bBot
-                array.push(htfDrawBoxes, box.new(lx, bTop, rx, bBot, border_color=bCol, border_width=1, bgcolor=bCol))
-            else
-                array.push(htfDrawLines, line.new(lx, bTop, rx, bTop, color=bCol, width=2))
-            if hc.h > bTop
-                array.push(htfDrawLines, line.new(mx, hc.h, mx, bTop, color=wCol, width=1))
-            if hc.l < bBot
-                array.push(htfDrawLines, line.new(mx, bBot, mx, hc.l, color=wCol, width=1))
+            int mx = baseX + k * pitch + halfW
+            drawMarginBar(baseX + k * pitch, cW, hc.o, hc.h, hc.l, hc.c)
 
             // Inter-candle sweep line connecting previous HTF candle's swept high/low wick to adjacent HTF candle
             if i_showHtfSweep and k >= 1
@@ -1592,6 +1650,14 @@ if barstate.islast
                     array.push(htfDrawBoxes, box.new(flx, mc3.l, frx, mc1.h, border_color=color.new(i_htfMarFvgCol, 100), bgcolor=i_htfMarFvgCol))
                 if mc3.h < mc1.l
                     array.push(htfDrawBoxes, box.new(flx, mc1.l, frx, mc3.h, border_color=color.new(i_htfMarFvgCol, 100), bgcolor=i_htfMarFvgCol))
+
+        if biasEnabled and not na(biasPrevO)
+            int bx = baseX + (count + 1) * pitch
+            drawMarginBar(bx, cW, biasPrevO, biasPrevH, biasPrevL, biasPrevC)
+            drawMarginBar(bx + pitch, cW, biasO, biasH, biasL, close)
+            label.delete(biasTag)
+            string biasName = biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)
+            biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
         table.cell(hudTable, 0, 0, "(" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
