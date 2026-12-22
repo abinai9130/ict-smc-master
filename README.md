@@ -27,3 +27,11 @@ This revision tracks invalidated Swing and Mitigation SMT references separately 
 - In replay, check that a first qualifying divergence can appear and that invalidated references stay hidden after a second invalidation.
 
 See the [v0.8.8 handoff](ict-smc-project-handoff-v0-8-8.md) for the original requirements and roadmap.
+
+## v0.8.20 setup dashboard
+
+Enable **Settings → Inputs → Diagnostics → Show setup dashboard**. The bottom-right panel is off by default. Auto includes both directions. Rank 1 shows the most recently tapped remaining zone, followed by older taps, then untapped zones by newest start. Ranks can change as zones update.
+
+The setup row reports the current confirmation gate. The SMT row shows stored validity before that gate. Pair status describes the current bar only. Last event covers both directions and reports the most recently processed SMT invalidation, FVG invalidation or ERL hit. Numbers after @ are chart bar indices. No line means the sweep bar is known but no separate line is available.
+
+For replay, compare USDJPY 1H with the panel off and on. Check the PC CISD open against the marked sweep, then step through an inside bar and a breakout. Change direction and try an unavailable rank to check that previous values clear. Confirm drawings match with the panel disabled.

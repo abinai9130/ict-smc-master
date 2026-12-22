@@ -1,5 +1,5 @@
 //@version=6
-indicator("ICT/SMC Master Indicator [v0.8.19]", shorttitle="ICT 0.8.19", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
+indicator("ICT/SMC Master Indicator [v0.8.20]", shorttitle="ICT 0.8.20", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500, max_bars_back=5000)
 
 // ============================================================================
 // MODULE 1: CONFIGURATION
@@ -1143,6 +1143,16 @@ pcDeliveryBar(int dir, int pivotBar, int sweepBar) =>
                 break
     sourceBar
 
+bool dbgEnabled = input.bool(false, "Show setup dashboard", group="Diagnostics")
+string dbgSide = input.string("Auto", "Direction", options=["Auto", "Bullish", "Bearish"], group="Diagnostics")
+int dbgRank = input.int(1, "Zone rank", minval=1, tooltip="Tapped zones first, newest tap first. Untapped zones follow by creation bar.", group="Diagnostics")
+var array<string> dbgEvents = array.new_string(1, "None")
+
+dbgRecord(FvgZone zone, string reason) =>
+    if dbgEnabled
+        array.set(dbgEvents, 0, (zone.dir == 1 ? "Bull " : "Bear ") + str.tostring(zone.startBar) + " · " + reason + " @" + str.tostring(bar_index))
+    true
+
 updateFvgList(array<FvgZone> list) =>
     int nHtf = array.size(htfCandles)
     int completedCutBar = int(na)
@@ -1165,10 +1175,12 @@ updateFvgList(array<FvgZone> list) =>
             bool erlHit = z.state == STATE_MITIGATED and not na(z.erlTarget) and (z.dir == 1 ? high > z.erlTarget : low < z.erlTarget)
             if isInvalidated(z)
                 z.state := STATE_INVALIDATED
+                dbgRecord(z, "FVG invalid")
                 cleanupFvgDrawings(z, false)
                 removeNow := true
             else if erlHit
                 z.state := STATE_COMPLETED
+                dbgRecord(z, "ERL taken")
                 completedCutBar := na(completedCutBar) ? z.startBar : math.max(completedCutBar, z.startBar)
                 cleanupFvgDrawings(z, true)
                 removeNow := true
@@ -1194,6 +1206,7 @@ updateFvgList(array<FvgZone> list) =>
                         z.swgPairBroke := true
                     if z.swgPrimBroke and z.swgPairBroke
                         array.push(z.swgInvRefBars, z.swgRefBar)
+                        dbgRecord(z, "Swing invalid")
                         clearSwingSmtVisuals(z)
                         smtInvalidatedNow := true
 
@@ -1204,6 +1217,7 @@ updateFvgList(array<FvgZone> list) =>
                         z.mitPairBroke := true
                     if z.mitPrimBroke and z.mitPairBroke
                         array.push(z.mitInvRefBars, z.mitRefBar)
+                        dbgRecord(z, "Mitigation invalid")
                         clearMitSmtVisuals(z)
                         smtInvalidatedNow := true
 
@@ -1679,5 +1693,67 @@ if barstate.islast
             biasTag := label.new(bx + halfW + int(pitch / 2), math.max(biasPrevH, biasH), "BIAS " + biasName, style=label.style_label_down, color=color.new(color.white, 100), textcolor=i_hudTextColor, size=size.small)
 
     if i_showHud
-        table.cell(hudTable, 0, 0, "v0.8.19  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+        table.cell(hudTable, 0, 0, "v0.8.20  (" + formatTfLabel(timeframe.period) + " - " + formatTfLabel(pairedHtf) + ")", text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
         table.cell(hudTable, 0, 1, syminfo.prefix + " - " + syminfo.ticker + " / " + smtShortName, text_color=i_hudTextColor, text_size=size.small, text_halign=text.align_right)
+
+// Diagnostics read the same zone objects and eligibility gate as the drawings.
+dbgPrice(float p) =>
+    na(p) ? "—" : str.tostring(p, format.mintick)
+
+dbgState(bool armed, bool confirmed, bool visible) =>
+    (confirmed ? "Confirmed" : armed ? "Armed" : "Waiting") + (visible ? "" : " (hidden)")
+
+dbgSweep(line ln, int sweepBar) =>
+    na(sweepBar) ? "—" : (na(ln) ? "No line" : dbgPrice(line.get_y1(ln))) + " @" + str.tostring(sweepBar)
+
+dbgGate(FvgZone z) =>
+    switch
+        na(z.tappedBar) => "Waiting for tap"
+        z.prevConfSwept => "Wick swept · need new SMT"
+        not i_showSmt or not (i_showSwingSmt or i_showMitSmt) => "SMT disabled"
+        not showSmtOnTf => "SMT timeframe filtered"
+        not setupHasDiv(z) => "No eligible SMT at peak"
+        isInsideBar => "Inside bar · checks paused"
+        z.cisdConfirmed or z.pcCisdConfirmed or z.brkConfirmed => "Confirmation present"
+        z.cisdArmed or z.pcCisdArmed or z.brkArmed => "Waiting for confirmation"
+        => "Waiting for sweep"
+
+dbgRow(table panel, int r, string name, string value) =>
+    table.cell(panel, 0, r, name, text_color=#aac1d4, text_size=size.small, text_halign=text.align_left, bgcolor=#162437)
+    table.cell(panel, 1, r, value, text_color=color.white, text_size=size.small, text_halign=text.align_right, bgcolor=#203249)
+
+var table dbgPanel = table.new(position.bottom_right, 2, 17)
+if dbgEnabled and barstate.islast
+    table.clear(dbgPanel, 0, 0, 1, 16)
+    array<FvgZone> pool = array.new<FvgZone>()
+    if dbgSide != "Bearish"
+        array.concat(pool, bullFvgs)
+    if dbgSide != "Bullish"
+        array.concat(pool, bearFvgs)
+    array<int> scores = array.new_int()
+    for candidate in pool
+        array.push(scores, na(candidate.tappedBar) ? candidate.startBar : bar_index + 1 + candidate.tappedBar)
+    string feed = na(smtH) or na(smtL) ? "Missing" : smtTimeMatch ? "Synced" : "Time mismatch"
+    string biasNameDbg = biasEnabled ? (biasTf == "M" ? "Monthly" : formatTfLabel(biasTf)) : "Off"
+    dbgRow(dbgPanel, 0, "ICT 0.8.20", syminfo.ticker + " / " + smtSymbol)
+    dbgRow(dbgPanel, 1, "Pair now", feed + (smtIsInverse ? " · inverse" : " · direct"))
+    dbgRow(dbgPanel, 2, isAlignedTf ? "Aligned · bias" : "Unpaired · bias", timeframe.period + " → " + pairedHtf + " · " + biasNameDbg)
+    dbgRow(dbgPanel, 3, "Current bar", (isInsideBar ? "Inside" : "Outside cluster") + (barstate.isconfirmed ? " · closed" : " · live"))
+    dbgRow(dbgPanel, 4, "Last event · all", array.get(dbgEvents, 0))
+    dbgRow(dbgPanel, 5, dbgSide + " · rank " + str.tostring(dbgRank), str.tostring(array.size(pool)) + " zones")
+    if array.size(pool) < dbgRank
+        dbgRow(dbgPanel, 6, "Setup", array.size(pool) == 0 ? "No matching FVG" : "Rank unavailable")
+    else
+        array<int> orderIdx = array.sort_indices(scores, order.descending)
+        FvgZone zone = array.get(pool, array.get(orderIdx, dbgRank - 1))
+        dbgRow(dbgPanel, 6, "Setup", dbgGate(zone))
+        dbgRow(dbgPanel, 7, (zone.dir == 1 ? "Bull " : "Bear ") + str.tostring(zone.startBar), dbgPrice(zone.bot) + " – " + dbgPrice(zone.top))
+        dbgRow(dbgPanel, 8, "FVG", na(zone.tappedBar) ? "Untapped" : "Mitigated @" + str.tostring(zone.tappedBar))
+        dbgRow(dbgPanel, 9, "Swing / Mit SMT", (zone.swingSmtValid ? "Valid" : "—") + " / " + (zone.mitSmtValid ? "Valid" : "—"))
+        dbgRow(dbgPanel, 10, "Peak / protected", dbgPrice(zone.tapPeakPrice) + " / " + dbgPrice(zone.confExtreme))
+        dbgRow(dbgPanel, 11, "X sweep", dbgSweep(zone.liqSweepLine, zone.liqSweepCandleBar))
+        dbgRow(dbgPanel, 12, zone.dir == 1 ? "PCL sweep" : "PCH sweep", dbgSweep(zone.pcSweepLine, zone.pcSweepCandleBar))
+        dbgRow(dbgPanel, 13, "CISD", dbgPrice(zone.liqSweepCandleOpen) + " · " + dbgState(zone.cisdArmed, zone.cisdConfirmed, i_showCisd))
+        dbgRow(dbgPanel, 14, "PC CISD", dbgPrice(zone.pcSweepCandleOpen) + " · " + dbgState(zone.pcCisdArmed, zone.pcCisdConfirmed, i_showPcCisd))
+        dbgRow(dbgPanel, 15, "Breaker", dbgPrice(zone.brkBot) + " – " + dbgPrice(zone.brkTop) + " · " + dbgState(zone.brkArmed, zone.brkConfirmed, i_showBrk))
+        dbgRow(dbgPanel, 16, "Locked ERL", dbgPrice(zone.erlTarget))
